@@ -1,0 +1,53 @@
+import { useState } from "react";
+import { useHelm } from "../store";
+import { TerminalPane } from "./TerminalPane";
+import { ConversationView } from "./ConversationView";
+import { DiffView } from "./DiffView";
+import { HistoryView } from "./HistoryView";
+import { NewSessionSheet } from "./NewSessionSheet";
+
+type Tab = "terminal" | "conversation" | "diffs" | "history";
+
+export function ProjectDetail({ projectId }: { projectId: string }) {
+  const { project, sessionByProject } = useHelm();
+  const [tab, setTab] = useState<Tab>("terminal");
+  const [showNew, setShowNew] = useState(false);
+  const p = project(projectId);
+  const sessionId = sessionByProject[projectId];
+  if (!p) return null;
+
+  const tabs: Tab[] = ["terminal", "conversation", "diffs", "history"];
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center gap-2 px-4 py-2 border-b border-white/10">
+        <span className="font-medium">{p.name}</span>
+        <div className="flex gap-1 ml-4">
+          {tabs.map((t) => (
+            <button key={t} onClick={() => setTab(t)}
+              className={`px-3 py-1 rounded text-sm capitalize ${tab === t ? "bg-white/10" : "opacity-60 hover:opacity-100"}`}>
+              {t}
+            </button>
+          ))}
+        </div>
+        <button onClick={() => setShowNew(true)} className="ml-auto px-3 py-1 rounded bg-accent text-white text-sm">
+          New Session
+        </button>
+      </div>
+      <div className="flex-1 min-h-0">
+        {tab === "terminal" && (sessionId
+          ? <TerminalPane sessionId={sessionId} projectName={p.name} />
+          : <Empty label="No active session. Click New Session." />)}
+        {tab === "conversation" && (sessionId
+          ? <ConversationView projectId={projectId} sessionId={sessionId} />
+          : <Empty label="Start a session to see its conversation." />)}
+        {tab === "diffs" && <DiffView projectId={projectId} />}
+        {tab === "history" && <HistoryView projectId={projectId} />}
+      </div>
+      {showNew && <NewSessionSheet projectId={projectId} onStarted={() => setTab("terminal")} onClose={() => setShowNew(false)} />}
+    </div>
+  );
+}
+
+function Empty({ label }: { label: string }) {
+  return <div className="h-full flex items-center justify-center text-white/40 text-sm">{label}</div>;
+}

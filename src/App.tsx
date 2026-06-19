@@ -1,51 +1,30 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { useEffect, useState } from "react";
+import { useHelm } from "./store";
+import { Sidebar } from "./components/Sidebar";
+import { Dashboard } from "./components/Dashboard";
+import { ProjectDetail } from "./components/ProjectDetail";
+import { NewSpaceSheet } from "./components/NewSpaceSheet";
+import { SettingsView } from "./components/SettingsView";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
-
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
-
+export default function App() {
+  const { refresh, selectedProjectId } = useHelm();
+  const [newSpace, setNewSpace] = useState(false);
+  const [settings, setSettings] = useState(false);
+  useEffect(() => { refresh(); }, [refresh]);
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
+    <div className="flex h-full">
+      <Sidebar onNewSpace={() => setNewSpace(true)} />
+      <div className="flex-1 min-w-0">
+        {selectedProjectId ? <ProjectDetail projectId={selectedProjectId} /> : <Dashboard />}
       </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
+      {newSpace && <NewSpaceSheet onClose={() => setNewSpace(false)} />}
+      <button
+        onClick={() => setSettings(true)}
+        className="fixed bottom-3 left-3 text-xs px-2 py-1 rounded bg-white/10"
       >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+        Settings
+      </button>
+      {settings && <SettingsView onClose={() => setSettings(false)} />}
+    </div>
   );
 }
-
-export default App;

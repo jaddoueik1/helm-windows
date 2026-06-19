@@ -1,0 +1,39 @@
+import { useHelm } from "../store";
+import { api } from "../api";
+import { open } from "@tauri-apps/plugin-dialog";
+
+export function Sidebar({ onNewSpace }: { onNewSpace: () => void }) {
+  const { spaces, selectProject, selectedProjectId, refresh } = useHelm();
+
+  async function addProject(spaceId: string) {
+    const picked = await open({ directory: true });
+    if (typeof picked === "string") { await api.addProject(spaceId, picked); await refresh(); }
+  }
+
+  return (
+    <div className="w-64 shrink-0 h-full overflow-y-auto border-r border-white/10 p-3 space-y-4">
+      <div className="flex items-center justify-between">
+        <span className="font-semibold accent">Helm</span>
+        <button className="text-xs px-2 py-1 rounded bg-white/10" onClick={onNewSpace}>+ Space</button>
+      </div>
+      {spaces.map((s) => (
+        <div key={s.id}>
+          <div className="flex items-center justify-between text-sm text-white/70">
+            <span>{s.name}</span>
+            <button className="text-xs opacity-60 hover:opacity-100" onClick={() => addProject(s.id)}>+ Project</button>
+          </div>
+          <div className="mt-1 space-y-0.5">
+            {s.projects.map((p) => (
+              <button key={p.id}
+                onClick={() => selectProject(p.id)}
+                className={`block w-full text-left px-2 py-1 rounded text-sm ${selectedProjectId === p.id ? "bg-accent text-white" : "hover:bg-white/5"}`}>
+                {p.name}
+                <span className="ml-1 text-[10px] opacity-50">{p.runtime.kind === "wsl" ? "WSL" : ""}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
