@@ -5,3 +5,6 @@ pub mod transcript;
 pub mod session;
 pub mod git_diff;
 pub mod workspace_store;
+pub mod usage;
+pub mod usage_report;
+pub mod knowledge_graph;

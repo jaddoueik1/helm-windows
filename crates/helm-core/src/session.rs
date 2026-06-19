@@ -31,9 +31,11 @@ pub fn build_new_session_args(
     model: Option<&str>,
     permission_mode: PermissionMode,
     settings_path: Option<&str>,
+    mcp_config_path: Option<&str>,
 ) -> Vec<String> {
     let mut args = vec!["--session-id".to_string(), session_id.to_string()];
     if let Some(s) = settings_path { args.push("--settings".into()); args.push(s.into()); }
+    if let Some(m) = mcp_config_path { args.push("--mcp-config".into()); args.push(m.into()); }
     if let Some(m) = model.filter(|m| !m.is_empty()) { args.push("--model".into()); args.push(m.into()); }
     if permission_mode != PermissionMode::Default {
         args.push("--permission-mode".into());
@@ -57,15 +59,21 @@ mod tests {
 
     #[test]
     fn new_session_includes_session_id_first() {
-        let args = build_new_session_args("sid-1", None, None, PermissionMode::Default, None);
+        let args = build_new_session_args("sid-1", None, None, PermissionMode::Default, None, None);
         assert_eq!(args, vec!["--session-id", "sid-1"]);
+    }
+
+    #[test]
+    fn new_session_includes_mcp_config_after_settings() {
+        let args = build_new_session_args("sid", None, None, PermissionMode::Default, None, Some(r"C:\mcp.json"));
+        assert_eq!(args, vec!["--session-id", "sid", "--mcp-config", r"C:\mcp.json"]);
     }
 
     #[test]
     fn new_session_appends_model_permission_and_prompt() {
         let args = build_new_session_args(
             "sid-1", Some("do it"), Some("claude-opus-4-8"),
-            PermissionMode::AcceptEdits, Some(r"C:\s.json"),
+            PermissionMode::AcceptEdits, Some(r"C:\s.json"), None,
         );
         assert_eq!(args, vec![
             "--session-id", "sid-1",
@@ -78,7 +86,7 @@ mod tests {
 
     #[test]
     fn blank_prompt_is_omitted() {
-        let args = build_new_session_args("sid-1", Some("   "), None, PermissionMode::Default, None);
+        let args = build_new_session_args("sid-1", Some("   "), None, PermissionMode::Default, None, None);
         assert_eq!(args, vec!["--session-id", "sid-1"]);
     }
 

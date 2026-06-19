@@ -59,6 +59,23 @@ impl WorkspaceStore {
     pub fn all_projects(&self) -> Vec<&Project> {
         self.spaces.iter().flat_map(|s| &s.projects).collect()
     }
+
+    /// The space id that owns a project, if any.
+    pub fn space_of_project(&self, project_id: Uuid) -> Option<Uuid> {
+        self.spaces.iter().find(|s| s.projects.iter().any(|p| p.id == project_id)).map(|s| s.id)
+    }
+
+    /// Project paths in a space.
+    pub fn project_paths_in_space(&self, space_id: Uuid) -> Vec<String> {
+        self.spaces.iter().find(|s| s.id == space_id)
+            .map(|s| s.projects.iter().map(|p| p.path.clone()).collect()).unwrap_or_default()
+    }
+
+    /// A representative runtime for a space (the first project's runtime).
+    pub fn space_runtime(&self, space_id: Uuid) -> Option<crate::model::ClaudeRuntime> {
+        self.spaces.iter().find(|s| s.id == space_id)
+            .and_then(|s| s.projects.first()).map(|p| p.runtime.clone())
+    }
 }
 
 #[cfg(test)]
@@ -121,5 +138,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = WorkspaceStore::load(dir.path().join("nope.json"));
         assert!(store.spaces.is_empty());
+    }
+
+    #[test]
+    fn finds_space_of_project_and_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::load(dir.path().join("w.json"));
+        let s = space("S"); let sid = s.id;
+        store.add_space(s);
+        let p = project(r"C:\a"); let pid = p.id;
+        store.add_project(sid, p);
+        assert_eq!(store.space_of_project(pid), Some(sid));
+        assert_eq!(store.project_paths_in_space(sid), vec![r"C:\a".to_string()]);
     }
 }

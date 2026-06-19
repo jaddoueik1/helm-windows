@@ -422,16 +422,17 @@ mod tests {
 
     #[test]
     fn build_vis_graph_keeps_highest_degree_nodes_when_truncated() {
-        // limit 2: 'a' (degree 3) and 'c' (degree 2: a->c, b->c) are the top two.
+        // degrees: a=3, b=2, c=2, d=1. 'a' is top; b and c tie at 2 and the stable
+        // sort keeps original order, so the top-2 is {a, b}.
         let g = build_vis_graph(GRAPH, 2).unwrap();
         assert_eq!(g.total_nodes, 4);
         assert_eq!(g.shown_nodes, 2);
         assert!(g.truncated);
         let kept: Vec<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
-        assert!(kept.contains(&"a") && kept.contains(&"c"));
-        // only edges between kept nodes survive: a->c
+        assert!(kept.contains(&"a") && kept.contains(&"b"));
+        // only edges between kept nodes survive: a->b
         assert_eq!(g.edges.len(), 1);
-        assert_eq!((g.edges[0].from.as_str(), g.edges[0].to.as_str()), ("a", "c"));
+        assert_eq!((g.edges[0].from.as_str(), g.edges[0].to.as_str()), ("a", "b"));
     }
 
     #[test]
