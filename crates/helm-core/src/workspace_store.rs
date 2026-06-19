@@ -1,0 +1,125 @@
+use std::path::PathBuf;
+use uuid::Uuid;
+use crate::model::{Project, Space, WorkspaceDocument};
+
+/// In-memory spaces/projects with JSON persistence. Mutations take fully-formed
+/// values (ids/timestamps supplied by the caller) so the store stays
+/// deterministic and testable. Every mutation auto-saves; `save()` is also
+/// public for explicit flushes.
+pub struct WorkspaceStore {
+    pub spaces: Vec<Space>,
+    path: PathBuf,
+}
+
+impl WorkspaceStore {
+    pub fn load(path: PathBuf) -> Self {
+        let spaces = std::fs::read(&path).ok()
+            .and_then(|d| serde_json::from_slice::<WorkspaceDocument>(&d).ok())
+            .map(|doc| doc.spaces)
+            .unwrap_or_default();
+        Self { spaces, path }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        if let Some(parent) = self.path.parent() { std::fs::create_dir_all(parent)?; }
+        let doc = WorkspaceDocument { version: 1, spaces: self.spaces.clone() };
+        let data = serde_json::to_vec_pretty(&doc)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        std::fs::write(&self.path, data)
+    }
+
+    pub fn add_space(&mut self, space: Space) {
+        self.spaces.push(space);
+        let _ = self.save();
+    }
+
+    pub fn remove_space(&mut self, id: Uuid) {
+        self.spaces.retain(|s| s.id != id);
+        let _ = self.save();
+    }
+
+    /// Returns false if the space is missing or the path already exists in it.
+    pub fn add_project(&mut self, space_id: Uuid, project: Project) -> bool {
+        let Some(s) = self.spaces.iter_mut().find(|s| s.id == space_id) else { return false; };
+        if s.projects.iter().any(|p| p.path == project.path) { return false; }
+        s.projects.push(project);
+        let _ = self.save();
+        true
+    }
+
+    pub fn remove_project(&mut self, id: Uuid) {
+        for s in &mut self.spaces { s.projects.retain(|p| p.id != id); }
+        let _ = self.save();
+    }
+
+    pub fn project(&self, id: Uuid) -> Option<&Project> {
+        self.spaces.iter().flat_map(|s| &s.projects).find(|p| p.id == id)
+    }
+
+    pub fn all_projects(&self) -> Vec<&Project> {
+        self.spaces.iter().flat_map(|s| &s.projects).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ClaudeRuntime, Project, Space};
+    use uuid::Uuid;
+
+    fn space(name: &str) -> Space {
+        Space { id: Uuid::new_v4(), name: name.into(), symbol: "folder".into(), projects: vec![] }
+    }
+    fn project(path: &str) -> Project {
+        Project { id: Uuid::new_v4(), name: "p".into(), path: path.into(),
+                  runtime: ClaudeRuntime::Native, added_at: "2026-06-19T00:00:00Z".into() }
+    }
+
+    #[test]
+    fn add_and_persist_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+
+        let mut store = WorkspaceStore::load(path.clone());
+        let s = space("Personal");
+        let sid = s.id;
+        store.add_space(s);
+        assert!(store.add_project(sid, project(r"C:\a")));
+        store.save().unwrap();
+
+        let reloaded = WorkspaceStore::load(path);
+        assert_eq!(reloaded.spaces.len(), 1);
+        assert_eq!(reloaded.spaces[0].projects.len(), 1);
+        assert_eq!(reloaded.spaces[0].projects[0].path, r"C:\a");
+    }
+
+    #[test]
+    fn duplicate_project_path_in_same_space_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::load(dir.path().join("w.json"));
+        let s = space("S"); let sid = s.id;
+        store.add_space(s);
+        assert!(store.add_project(sid, project(r"C:\a")));
+        assert!(!store.add_project(sid, project(r"C:\a")));
+        assert_eq!(store.spaces[0].projects.len(), 1);
+    }
+
+    #[test]
+    fn remove_project_finds_it_across_spaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::load(dir.path().join("w.json"));
+        let s = space("S"); let sid = s.id;
+        store.add_space(s);
+        let p = project(r"C:\a"); let pid = p.id;
+        store.add_project(sid, p);
+        store.remove_project(pid);
+        assert!(store.spaces[0].projects.is_empty());
+    }
+
+    #[test]
+    fn missing_file_loads_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::load(dir.path().join("nope.json"));
+        assert!(store.spaces.is_empty());
+    }
+}
