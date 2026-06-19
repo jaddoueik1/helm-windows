@@ -1,0 +1,19 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  core-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p helm-core --locked
+  app-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci
+      - run: cargo test -p helm-core --locked
+      - run: npm run tauri build -- --no-bundle
