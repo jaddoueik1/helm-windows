@@ -8,6 +8,9 @@ mod notifier;
 mod usage_cmd;
 mod kg_service;
 mod kg_cmd;
+mod remote_state;
+mod remote_server;
+mod remote_cmd;
 
 use state::AppState;
 
@@ -38,6 +41,9 @@ pub fn run() {
             kg_cmd::graph_status,
             kg_cmd::get_graph_viz,
             kg_cmd::build_graph,
+            remote_cmd::start_remote,
+            remote_cmd::stop_remote,
+            remote_cmd::remote_info,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

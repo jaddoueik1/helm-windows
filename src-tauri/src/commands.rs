@@ -12,6 +12,11 @@ use helm_core::git_diff::GitStatus;
 use crate::pty_host::PtyHost;
 use crate::watcher::TranscriptWatcher;
 use crate::state::AppState;
+use crate::runtime_probe::DetectedRuntimes;
+use std::collections::HashMap;
+use std::sync::Arc;
+use parking_lot::Mutex;
+use helm_core::workspace_store::WorkspaceStore;
 
 #[derive(Serialize)]
 pub struct StartedSession { pub session_id: String }
@@ -90,12 +95,58 @@ pub(crate) fn project_transcript_dir(state: &AppState, project: &Project) -> Opt
     Some(transcript_dir(std::path::Path::new(&root), &enc))
 }
 
+/// Shared references the remote server and desktop both use to start sessions.
+pub(crate) struct SharedRefs {
+    pub store: Arc<Mutex<WorkspaceStore>>,
+    pub runtimes: Arc<Mutex<DetectedRuntimes>>,
+    pub sessions: Arc<Mutex<HashMap<String, Arc<PtyHost>>>>,
+}
+
+/// Start a session for a project and register it; returns the new session id.
+/// Used by both the desktop command and the remote server's `/api/session/new`.
+/// (Defaults — no prompt/model/permission — since the phone only sends a project.)
+pub(crate) fn start_session_core(
+    app: &AppHandle,
+    refs: &SharedRefs,
+    project_id: Uuid,
+    cols: u16,
+    rows: u16,
+) -> Result<String, String> {
+    let project = refs.store.lock().project(project_id).cloned().ok_or("project not found")?;
+    let (exe, prefix, spawn_cwd) = claude_invocation_shared(&refs.runtimes, &project)
+        .ok_or("claude not available for this runtime")?;
+    let session_id = Uuid::new_v4().to_string();
+
+    let mcp_config = refs.store.lock().space_of_project(project_id)
+        .and_then(crate::kg_service::mcp_config_if_built)
+        .map(|win| match &project.runtime {
+            ClaudeRuntime::Native => win.clone(),
+            ClaudeRuntime::Wsl { .. } => helm_core::path_map::windows_to_wsl(&win).unwrap_or(win),
+        });
+
+    let core_args = build_new_session_args(&session_id, None, None, PermissionMode::Default, None, mcp_config.as_deref());
+    let mut args = prefix; args.extend(core_args);
+
+    let id_d = session_id.clone(); let app_d = app.clone();
+    let id_e = session_id.clone(); let app_e = app.clone();
+    let host = PtyHost::spawn(&exe, &args, &spawn_cwd, &[], cols, rows,
+        move |bytes| {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+            let _ = app_d.emit(&format!("pty://{id_d}/data"), b64);
+        },
+        move |code| { let _ = app_e.emit(&format!("pty://{id_e}/exit"), code); },
+    ).map_err(|e| e.to_string())?;
+    refs.sessions.lock().insert(session_id.clone(), host);
+    Ok(session_id)
+}
+
 /// Build (executable, prefix-args, spawn-cwd) for invoking claude in a project's
 /// runtime. Native runs `claude.exe` in the Windows project dir; WSL runs
-/// `wsl -d <distro> --cd <linux dir> -- claude` so Claude starts in the project
-/// directory *inside* the distro (a bare `wsl.exe` would default to $HOME).
-pub(crate) fn claude_invocation(state: &AppState, project: &Project) -> Option<(String, Vec<String>, String)> {
-    let rts = state.runtimes.lock();
+/// `wsl -d <distro> --cd <linux dir> -- claude`. Runtime-only (no AppState).
+pub(crate) fn claude_invocation_shared(
+    runtimes: &Arc<Mutex<DetectedRuntimes>>, project: &Project,
+) -> Option<(String, Vec<String>, String)> {
+    let rts = runtimes.lock();
     match &project.runtime {
         ClaudeRuntime::Native => {
             let path = rts.native.as_ref().and_then(|o| o.claude_path.clone())?;
@@ -103,10 +154,13 @@ pub(crate) fn claude_invocation(state: &AppState, project: &Project) -> Option<(
         }
         ClaudeRuntime::Wsl { distro } => {
             let linux_dir = encoding_path(&project.path, &project.runtime).unwrap_or_else(|| project.path.clone());
-            let prefix = vec!["-d".into(), distro.clone(), "--cd".into(), linux_dir, "--".into(), "claude".into()];
-            Some(("wsl".into(), prefix, ".".into()))
+            Some(("wsl".into(), vec!["-d".into(), distro.clone(), "--cd".into(), linux_dir, "--".into(), "claude".into()], ".".into()))
         }
     }
+}
+
+pub(crate) fn claude_invocation(state: &AppState, project: &Project) -> Option<(String, Vec<String>, String)> {
+    claude_invocation_shared(&state.runtimes, project)
 }
 
 #[tauri::command]
@@ -187,7 +241,7 @@ pub fn write_stdin(state: State<AppState>, session_id: String, data: String) {
 #[tauri::command]
 pub fn resize_pty(state: State<AppState>, session_id: String, cols: u16, rows: u16) {
     if let Some(host) = state.sessions.lock().get(&session_id) {
-        host.resize(cols, rows);
+        host.set_local_size(cols, rows);
     }
 }
 

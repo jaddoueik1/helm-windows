@@ -1,0 +1,282 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111116">
+<meta http-equiv="Cache-Control" content="no-store, max-age=0">
+<title>Helm</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
+<link rel="icon" type="image/png" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
+<link rel="stylesheet" href="/xterm.css">
+<style>
+  :root{--bg:#111116;--surface:#1e1e24;--surface2:#28282f;--stroke:rgba(255,255,255,.08);
+        --accent:#7866f5;--green:#4ccc75;--text:#eaeaf0;--text2:#9a9aa8;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,system-ui,sans-serif;
+       padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);}
+  /* Clear the iPhone status bar / notch on every top bar. */
+  header{display:flex;align-items:center;gap:8px;padding:14px 16px;
+         padding-top:max(env(safe-area-inset-top,0px),24px);position:sticky;top:0;background:var(--bg);
+         border-bottom:1px solid var(--stroke);z-index:5;}
+  .logo{width:24px;height:24px;border-radius:6px;object-fit:cover;display:block;
+        background:linear-gradient(135deg,#8b7cff,#5a4ad6);}
+  h1{font-size:16px;margin:0;font-weight:700;} .grow{flex:1;}
+  .muted{color:var(--text2);} .pill{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;}
+  .pill.green{background:rgba(76,204,117,.18);color:var(--green);}
+  .pill.accent{background:rgba(120,102,245,.18);color:var(--accent);}
+  .wrap{padding:14px;max-width:760px;margin:0 auto;}
+  .space-h{display:flex;align-items:center;gap:8px;margin:18px 2px 8px;font-weight:700;}
+  .card{background:var(--surface);border:1px solid var(--stroke);border-radius:12px;padding:12px;margin-bottom:10px;}
+  .row{display:flex;align-items:center;gap:10px;}
+  .dot{width:8px;height:8px;border-radius:50%;background:#55555f;flex:none;}
+  .dot.on{background:var(--green);box-shadow:0 0 6px rgba(76,204,117,.7);}
+  .meta{font-size:12px;color:var(--text2);margin-top:2px;}
+  button{font:inherit;border:0;border-radius:8px;padding:7px 12px;font-weight:600;color:#fff;
+         background:var(--accent);}
+  button.soft{background:rgba(120,102,245,.16);color:var(--accent);}
+  button.tiny{padding:4px 8px;font-size:12px;}
+  button.danger{background:rgba(245,90,90,.16);color:#f5726e;}
+  button:active{opacity:.7;}
+  input{font:inherit;background:var(--surface);border:1px solid var(--stroke);color:var(--text);
+        border-radius:8px;padding:10px;width:100%;}
+  .gate{padding:40px 22px;padding-top:max(env(safe-area-inset-top,0px),40px);text-align:center;} .gate input{margin:14px 0;text-align:center;letter-spacing:3px;font-size:20px;}
+  #term-screen{position:fixed;inset:0;background:#000;display:none;flex-direction:column;z-index:20;}
+  #term-bar{display:flex;align-items:center;gap:10px;padding:10px 14px;padding-top:max(env(safe-area-inset-top,0px),24px);background:var(--bg);border-bottom:1px solid var(--stroke);}
+  #term{flex:1;min-height:0;padding:6px;}
+  #keybar{display:flex;gap:6px;overflow-x:auto;padding:8px;background:var(--bg);border-top:1px solid var(--stroke);}
+  #keybar button{flex:none;background:var(--surface2);color:var(--text);padding:8px 12px;font-size:15px;border-radius:8px;min-width:44px;font-weight:600;}
+  #term-input{display:flex;gap:8px;padding:8px;padding-bottom:max(env(safe-area-inset-bottom,0px),8px);background:var(--bg);border-top:1px solid var(--stroke);}
+  #term-input input{flex:1;}
+  #term-input button{flex:none;}
+  .sess-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;}
+  #browse-screen{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:25;}
+  #browse-bar{display:flex;align-items:center;gap:10px;padding:12px 14px;padding-top:max(env(safe-area-inset-top,0px),24px);border-bottom:1px solid var(--stroke);}
+  #browse-foot{padding-bottom:max(env(safe-area-inset-bottom,0px),12px) !important;}
+  #browse-path{font:12px/1.3 ui-monospace,monospace;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  #browse-list{flex:1;overflow:auto;}
+  .browse-row{padding:14px 16px;border-bottom:1px solid var(--stroke);display:flex;gap:10px;align-items:center;}
+  .browse-row:active{background:var(--surface2);}
+  #browse-foot{padding:12px;border-top:1px solid var(--stroke);}
+  #browse-foot button{width:100%;}
+  #banner{position:fixed;left:10px;right:10px;top:max(env(safe-area-inset-top,0px),24px);z-index:60;
+          background:var(--accent);color:#fff;padding:12px 14px;border-radius:10px;display:none;
+          box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:14px;}
+  #banner b{display:block;margin-bottom:2px;}
+</style></head><body>
+
+<div id="app">
+  <div class="gate" id="gate" style="display:none">
+    <img class="logo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="Helm" style="margin:0 auto 14px;width:56px;height:56px;border-radius:14px">
+    <h1>Pair with Helm</h1>
+    <p class="muted">Enter the pairing code shown in Helm → Settings → Remote.</p>
+    <input id="tok" placeholder="CODE" autocapitalize="characters" autocomplete="off">
+    <button onclick="pair()">Connect</button>
+    <p class="muted" id="gate-err" style="color:#f06"></p>
+  </div>
+
+  <div id="main" style="display:none">
+    <header><img class="logo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" alt="Helm"><h1>Helm</h1><div class="grow"></div>
+      <button class="soft tiny" onclick="newSpace()">+ Space</button>
+      <button class="soft" onclick="refresh()">↻</button></header>
+    <div class="wrap" id="list"></div>
+  </div>
+</div>
+
+<div id="term-screen">
+  <div id="term-bar"><button class="soft" onclick="closeTerm()">‹ Back</button>
+    <span id="term-title" class="grow"></span><span class="dot on" id="term-dot"></span></div>
+  <div id="term"></div>
+  <div id="keybar"></div>
+  <div id="term-input">
+    <input id="term-line" placeholder="Type a message or answer…" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false">
+    <button onclick="sendLine()">Send</button>
+  </div>
+</div>
+
+<div id="browse-screen">
+  <div id="browse-bar"><button class="soft" onclick="closeBrowse()">Cancel</button>
+    <span id="browse-path" class="grow"></span></div>
+  <div id="browse-list"></div>
+  <div id="browse-foot"><button onclick="addHere()">＋ Add this folder as a project</button></div>
+</div>
+
+<script>
+let token = localStorage.getItem('helm_token') || '';
+// Auto-pair from a scanned QR: the token is in the URL fragment (#…), which
+// is never sent to the server. Store it and strip it from the address bar.
+if(location.hash.length>1){
+  token=decodeURIComponent(location.hash.slice(1)).trim();
+  localStorage.setItem('helm_token',token);
+  history.replaceState(null,'',location.pathname);
+}
+let ws=null, term=null, fit=null, xtermLoaded=false, termAuthed=false;
+
+// xterm.js (large) is loaded lazily — only when opening a terminal — so the
+// dashboard renders instantly even on a slow/Tailscale link.
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s);});}
+async function ensureXterm(){ if(xtermLoaded) return; await loadScript('/xterm.js'); await loadScript('/xterm-fit.js'); xtermLoaded=true; }
+
+function pair(){ token=document.getElementById('tok').value.trim().toUpperCase();
+  localStorage.setItem('helm_token',token); boot(); }
+
+async function api(path, opts){ opts=opts||{};
+  opts.headers=Object.assign({'x-helm-token':token,'ngrok-skip-browser-warning':'true'},opts.headers||{});
+  return fetch(path,opts); }
+
+async function boot(){
+  try{ const r=await api('/api/state'); if(r.status===403){ showGate('Wrong code, try again.'); return; }
+    const s=await r.json(); render(s); show('main'); setupPush(); connectEvents(); }
+  catch(e){ showGate('Cannot reach Helm.'); }
+}
+
+// Foreground: live banner when a session needs attention (works while open).
+let eventsWS=null;
+function connectEvents(){
+  if(eventsWS && (eventsWS.readyState===0||eventsWS.readyState===1)) return;
+  const proto=location.protocol==='https:'?'wss':'ws';
+  eventsWS=new WebSocket(`${proto}://${location.host}/ws/events`);
+  eventsWS.onopen=()=>eventsWS.send(token);
+  eventsWS.onmessage=e=>{ try{ const d=JSON.parse(e.data); if(d.type==='attention') showBanner(d.title,d.body); }catch(_){} };
+  eventsWS.onclose=()=>{ setTimeout(connectEvents, 3000); };
+}
+function showBanner(title,body){
+  let b=document.getElementById('banner');
+  if(!b){ b=document.createElement('div'); b.id='banner'; document.body.appendChild(b); }
+  b.innerHTML='<b>'+esc(title)+'</b>'+esc(body); b.style.display='block';
+  try{ navigator.vibrate && navigator.vibrate([120,60,120]); }catch(_){}
+  clearTimeout(window._bt); window._bt=setTimeout(()=>{ b.style.display='none'; }, 7000);
+}
+
+// Background: register the service worker + subscribe to Web Push.
+function urlB64ToUint8(b){ const pad='='.repeat((4-b.length%4)%4); const s=(b+pad).replace(/-/g,'+').replace(/_/g,'/');
+  const raw=atob(s); return Uint8Array.from([...raw].map(c=>c.charCodeAt(0))); }
+async function setupPush(){
+  try{
+    if(!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    const reg=await navigator.serviceWorker.register('/sw.js');
+    if(Notification.permission==='denied') return;
+    const perm = Notification.permission==='granted' ? 'granted' : await Notification.requestPermission();
+    if(perm!=='granted') return;
+    const vr=await api('/api/vapid'); const {publicKey}=await vr.json(); if(!publicKey) return;
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:urlB64ToUint8(publicKey)});
+    const j=sub.toJSON();
+    await post('/api/push/subscribe',{endpoint:j.endpoint, keys:j.keys});
+  }catch(e){ /* push not available (e.g. not added to Home Screen on iOS) */ }
+}
+function show(id){ for(const x of ['gate','main']) document.getElementById(x).style.display = x===id?'block':'none'; }
+function showGate(msg){ document.getElementById('gate-err').textContent=msg||''; show('gate'); }
+
+async function refresh(){ const r=await api('/api/state'); render(await r.json()); }
+
+function render(s){
+  const el=document.getElementById('list'); el.innerHTML='';
+  const running={}; (s.sessions||[]).filter(x=>x.running).forEach(x=>{(running[x.projectId]=running[x.projectId]||[]).push(x);});
+  const mk=(label,cls,fn)=>{const b=document.createElement('button');b.className=cls;b.textContent=label;b.onclick=fn;return b;};
+  (s.spaces||[]).forEach(sp=>{
+    const h=document.createElement('div'); h.className='space-h';
+    const title=document.createElement('span'); title.className='grow'; title.textContent=sp.name; h.appendChild(title);
+    if(sp.kgNodes){ const k=document.createElement('span'); k.className='pill accent'; k.textContent='◇ '+sp.kgNodes; h.appendChild(k); }
+    h.appendChild(mk('+ Proj','soft tiny',()=>openBrowse(sp.id)));
+    h.appendChild(mk('✎','soft tiny',()=>renameSpace(sp.id,sp.name)));
+    h.appendChild(mk('🗑','danger tiny',()=>delSpace(sp.id,sp.name)));
+    el.appendChild(h);
+    sp.projects.forEach(p=>{
+      const c=document.createElement('div'); c.className='card';
+      const live=(running[p.id]||[]);
+      c.innerHTML=`<div class="row"><span class="dot ${live.length?'on':''}"></span>
+        <b class="grow">${esc(p.name)}</b>${live.length?`<span class="pill green">${live.length} live</span>`:''}</div>
+        <div class="meta">${esc(p.branch||'')}${p.changes?(' · '+p.changes+' changed'):''}</div>`;
+      const acts=document.createElement('div'); acts.className='sess-actions';
+      live.forEach(se=>{ acts.appendChild(mk('Open ›','soft',()=>openTerm(se.id, p.name))); });
+      acts.appendChild(mk('+ Session','',()=>startSession(p.id,p.name)));
+      acts.appendChild(mk('Remove','danger tiny',()=>removeProject(p.id,p.name)));
+      c.appendChild(acts); el.appendChild(c);
+    });
+    if(!sp.projects.length){ const e=document.createElement('p'); e.className='muted'; e.style.margin='0 2px 8px';
+      e.textContent='No projects — tap "+ Proj".'; el.appendChild(e); }
+  });
+  if(!(s.spaces||[]).length) el.innerHTML='<p class="muted">No spaces yet. Tap "+ Space" above.</p>';
+}
+
+function post(path,obj){ return api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}); }
+
+async function newSpace(){ const n=prompt('New space name'); if(!n||!n.trim()) return; await post('/api/space/new',{name:n}); refresh(); }
+async function renameSpace(id,cur){ const n=prompt('Rename space',cur); if(n===null||!n.trim()) return; await post('/api/space/rename',{id,name:n}); refresh(); }
+async function delSpace(id,name){ if(!confirm('Delete space “'+name+'”? Its projects are removed from Helm (your files are untouched).')) return; await post('/api/space/delete',{id}); refresh(); }
+// Folder browser — navigate the Mac and tap a folder to add it as a project.
+let browseSpaceId=null, browsePath=null;
+function openBrowse(spaceId){ browseSpaceId=spaceId; document.getElementById('browse-screen').style.display='flex'; browse(''); }
+function closeBrowse(){ document.getElementById('browse-screen').style.display='none'; }
+async function browse(path){
+  const list=document.getElementById('browse-list');
+  list.innerHTML='<div class="muted" style="padding:14px">Loading…</div>';
+  try{
+    const r=await api('/api/browse'+(path?('?path='+encodeURIComponent(path)):''));
+    if(!r.ok){ list.innerHTML='<div class="muted" style="padding:14px">Error '+r.status+' — check the pairing code in Settings.</div>'; return; }
+    const d=await r.json();
+    browsePath=d.path; document.getElementById('browse-path').textContent=d.path;
+    list.innerHTML='';
+    if(d.parent!==undefined){ const up=document.createElement('div'); up.className='browse-row'; up.innerHTML='⬆︎&nbsp; ..'; up.onclick=()=>browse(d.parent); list.appendChild(up); }
+    (d.entries||[]).forEach(e=>{ const row=document.createElement('div'); row.className='browse-row'; row.textContent='📁  '+e.name; row.onclick=()=>browse(e.path); list.appendChild(row); });
+    if(!(d.entries||[]).length){ const m=document.createElement('div'); m.className='muted'; m.style.padding='14px'; m.textContent='(no sub-folders here — tap "Add this folder" to use it)'; list.appendChild(m); }
+  }catch(err){
+    list.innerHTML='<div class="muted" style="padding:14px">Could not load folders: '+err+'</div>';
+  }
+}
+async function addHere(){ const r=await post('/api/project/add',{spaceId:browseSpaceId,path:browsePath}); const j=await r.json();
+  if(!j.ok){ alert('Could not add this folder.'); return; } closeBrowse(); refresh(); }
+async function removeProject(id,name){ if(!confirm('Remove “'+name+'” from this space? (your files are untouched)')) return; await post('/api/project/remove',{id}); refresh(); }
+
+async function startSession(pid,name){
+  const r=await api('/api/session/new',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({projectId:pid})});
+  const j=await r.json(); if(j.sessionId) openTerm(j.sessionId,name);
+}
+
+async function openTerm(sid,name){
+  document.getElementById('term-title').textContent=name||'session';
+  document.getElementById('term-screen').style.display='flex';
+  try{ await ensureXterm(); }catch(e){ alert('Could not load terminal library'); closeTerm(); return; }
+  if(!term){ term=new Terminal({fontSize:13,theme:{background:'#000000'},cursorBlink:true,convertEol:false});
+    fit=new FitAddon.FitAddon(); term.loadAddon(fit); term.open(document.getElementById('term')); }
+  term.reset();
+  buildKeybar(); bindTermResize();
+  [60,300,800].forEach(d=>setTimeout(refit,d));
+  termAuthed=false;
+  term.onData(d=>{ if(termAuthed&&ws&&ws.readyState===1) ws.send(d); });
+  const proto=location.protocol==='https:'?'wss':'ws';
+  ws=new WebSocket(`${proto}://${location.host}/ws/term/${encodeURIComponent(sid)}`);
+  ws.binaryType='arraybuffer';
+  // Token is sent as the FIRST message (never in the URL); then the size.
+  ws.onopen=()=>{ ws.send(token); termAuthed=true; setTimeout(refit,250); };
+  ws.onmessage=e=>{ if(typeof e.data==='string'){ if(e.data==='unauthorized'){ showGate('Wrong code.'); closeTerm(); } return; } term.write(new Uint8Array(e.data)); };
+  ws.onclose=()=>{ document.getElementById('term-dot').className='dot'; };
+}
+
+// Fit the terminal to the screen and tell the Mac our size so the PTY
+// reflows to the phone's width (otherwise Claude's TUI wraps/garbles).
+function refit(){ try{ if(fit) fit.fit(); }catch(_){} sendResize(); }
+function sendResize(){ if(termAuthed&&ws&&ws.readyState===1&&term){ try{ ws.send(JSON.stringify({helm_resize:[term.cols,term.rows]})); }catch(_){} } }
+function bindTermResize(){ if(window._trb) return; window._trb=true; const h=()=>refit();
+  window.addEventListener('resize',h); window.addEventListener('orientationchange',()=>setTimeout(refit,300));
+  if(window.visualViewport) window.visualViewport.addEventListener('resize',h); }
+
+// On-screen keys for Claude's TUI prompts (arrows/Enter/Esc that a phone
+// keyboard lacks) — each sends the right byte sequence to the PTY.
+function sendKey(seq){ if(termAuthed&&ws&&ws.readyState===1) ws.send(seq); }
+function sendLine(){ const i=document.getElementById('term-line'); if(i.value) sendKey(i.value); sendKey('\r'); i.value=''; }
+function buildKeybar(){
+  const bar=document.getElementById('keybar'); if(bar.dataset.built) return; bar.dataset.built='1';
+  const keys=[['esc','\x1b'],['⌃C','\x03'],['1','1'],['2','2'],['3','3'],['↑','\x1b[A'],['↓','\x1b[B'],['←','\x1b[D'],['→','\x1b[C'],['tab','\t'],['⏎','\r']];
+  keys.forEach(([label,seq])=>{ const b=document.createElement('button'); b.textContent=label; b.onclick=()=>sendKey(seq); bar.appendChild(b); });
+  const inp=document.getElementById('term-line');
+  inp.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); sendLine(); } });
+}
+function closeTerm(){ if(ws){ws.close();ws=null;} document.getElementById('term-screen').style.display='none'; refresh(); }
+function esc(s){ return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+
+if(token) boot(); else showGate();
+</script></body></html>

@@ -8,20 +8,22 @@ use crate::watcher::TranscriptWatcher;
 use crate::runtime_probe::DetectedRuntimes;
 
 pub struct AppState {
-    pub store: Mutex<WorkspaceStore>,
-    pub runtimes: Mutex<DetectedRuntimes>,
-    pub sessions: Mutex<HashMap<String, Arc<PtyHost>>>,
+    pub store: Arc<Mutex<WorkspaceStore>>,
+    pub runtimes: Arc<Mutex<DetectedRuntimes>>,
+    pub sessions: Arc<Mutex<HashMap<String, Arc<PtyHost>>>>,
     pub watchers: Mutex<HashMap<String, TranscriptWatcher>>, // keyed by project id
+    /// Running remote server handle (Some when remote control is enabled).
+    pub remote: Mutex<Option<crate::remote_server::RemoteHandle>>,
 }
 
 impl AppState {
     pub fn new() -> Self {
-        let store_path = workspace_path();
         AppState {
-            store: Mutex::new(WorkspaceStore::load(store_path)),
-            runtimes: Mutex::new(crate::runtime_probe::detect()),
-            sessions: Mutex::new(HashMap::new()),
+            store: Arc::new(Mutex::new(WorkspaceStore::load(workspace_path()))),
+            runtimes: Arc::new(Mutex::new(crate::runtime_probe::detect())),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
             watchers: Mutex::new(HashMap::new()),
+            remote: Mutex::new(None),
         }
     }
 }
