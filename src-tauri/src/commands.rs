@@ -167,6 +167,30 @@ pub(crate) fn claude_invocation(state: &AppState, project: &Project) -> Option<(
     claude_invocation_shared(&state.runtimes, project)
 }
 
+/// Fixed id for the built-in "Assistant" virtual project (home directory).
+pub(crate) const ASSISTANT_ID: Uuid = Uuid::from_u128(0xa5515700_0000_4000_8000_000000000001u128);
+
+/// The Assistant project: home dir + best available runtime (native, else first WSL).
+pub(crate) fn assistant_project(state: &AppState) -> Project {
+    let home = dirs::home_dir().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
+    let rts = state.runtimes.lock();
+    let runtime = if rts.native.as_ref().map(|o| o.available).unwrap_or(false) {
+        ClaudeRuntime::Native
+    } else if let Some(w) = rts.wsl.iter().find(|o| o.available).or_else(|| rts.wsl.first()) {
+        w.runtime.clone()
+    } else {
+        ClaudeRuntime::Native
+    };
+    Project { id: ASSISTANT_ID, name: "Assistant".into(), path: home, runtime, added_at: "0".into() }
+}
+
+/// Resolve a project id to a Project, including the virtual Assistant (which is
+/// not stored in the workspace).
+pub(crate) fn resolve_project(state: &AppState, id: Uuid) -> Option<Project> {
+    if id == ASSISTANT_ID { return Some(assistant_project(state)); }
+    state.store.lock().project(id).cloned()
+}
+
 #[tauri::command]
 pub fn start_session(
     app: AppHandle,
@@ -178,7 +202,7 @@ pub fn start_session(
     cols: u16,
     rows: u16,
 ) -> Result<StartedSession, String> {
-    let project = state.store.lock().project(project_id).cloned().ok_or("project not found")?;
+    let project = resolve_project(&state, project_id).ok_or("project not found")?;
     let (exe, prefix, spawn_cwd) = claude_invocation(&state, &project).ok_or("claude not available for this runtime")?;
     let session_id = Uuid::new_v4().to_string();
 
@@ -257,7 +281,7 @@ pub fn resize_pty(state: State<AppState>, session_id: String, cols: u16, rows: u
 
 #[tauri::command]
 pub fn read_conversation(state: State<AppState>, project_id: Uuid, session_id: String) -> Vec<TranscriptEvent> {
-    let Some(project) = state.store.lock().project(project_id).cloned() else { return vec![]; };
+    let Some(project) = resolve_project(&state, project_id) else { return vec![]; };
     let Some(dir) = project_transcript_dir(&state, &project) else { return vec![]; };
     let file = dir.join(format!("{session_id}.jsonl"));
     let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -266,7 +290,7 @@ pub fn read_conversation(state: State<AppState>, project_id: Uuid, session_id: S
 
 #[tauri::command]
 pub fn list_history(state: State<AppState>, project_id: Uuid) -> Vec<TranscriptSession> {
-    let Some(project) = state.store.lock().project(project_id).cloned() else { return vec![]; };
+    let Some(project) = resolve_project(&state, project_id) else { return vec![]; };
     let Some(dir) = project_transcript_dir(&state, &project) else { return vec![]; };
     let Ok(entries) = std::fs::read_dir(&dir) else { return vec![]; };
     let mut out: Vec<(std::time::SystemTime, TranscriptSession)> = vec![];
@@ -288,7 +312,7 @@ pub fn resume_session(
     app: AppHandle, state: State<AppState>,
     project_id: Uuid, session_id: String, model: Option<String>, cols: u16, rows: u16,
 ) -> Result<StartedSession, String> {
-    let project = state.store.lock().project(project_id).cloned().ok_or("project not found")?;
+    let project = resolve_project(&state, project_id).ok_or("project not found")?;
     let (exe, prefix, spawn_cwd) = claude_invocation(&state, &project).ok_or("claude not available")?;
     let core_args = build_resume_args(&session_id, model.as_deref(), None);
     let mut args = prefix; args.extend(core_args);
@@ -306,12 +330,12 @@ pub fn resume_session(
 
 #[tauri::command]
 pub fn git_status(state: State<AppState>, project_id: Uuid) -> GitStatus {
-    let Some(project) = state.store.lock().project(project_id).cloned() else { return GitStatus::not_a_repository(); };
+    let Some(project) = resolve_project(&state, project_id) else { return GitStatus::not_a_repository(); };
     crate::git_service::status(&project.path, &project.runtime)
 }
 
 #[tauri::command]
 pub fn git_diff(state: State<AppState>, project_id: Uuid, file: Option<String>) -> String {
-    let Some(project) = state.store.lock().project(project_id).cloned() else { return String::new(); };
+    let Some(project) = resolve_project(&state, project_id) else { return String::new(); };
     crate::git_service::diff(&project.path, &project.runtime, file.as_deref(), false)
 }

@@ -19,7 +19,7 @@ pub struct UsageResult {
 /// parse the structured report.
 #[tauri::command]
 pub fn fetch_usage(state: State<AppState>, project_id: Uuid) -> UsageResult {
-    let Some(project) = state.store.lock().project(project_id).cloned() else {
+    let Some(project) = crate::commands::resolve_project(&state, project_id) else {
         return UsageResult { report: UsageReport::parse(""), succeeded: false };
     };
     let Some((exe, prefix, cwd)) = crate::commands::claude_invocation(&state, &project) else {
@@ -49,7 +49,7 @@ pub fn fetch_usage(state: State<AppState>, project_id: Uuid) -> UsageResult {
 /// Per-session token totals from the transcript.
 #[tauri::command]
 pub fn session_usage(state: State<AppState>, project_id: Uuid, session_id: String) -> UsageSummary {
-    let Some(project) = state.store.lock().project(project_id).cloned() else { return UsageSummary::default(); };
+    let Some(project) = crate::commands::resolve_project(&state, project_id) else { return UsageSummary::default(); };
     let Some(dir) = crate::commands::project_transcript_dir(&state, &project) else { return UsageSummary::default(); };
     let text = std::fs::read_to_string(dir.join(format!("{session_id}.jsonl"))).unwrap_or_default();
     usage_summary(&text)

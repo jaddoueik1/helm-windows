@@ -1,6 +1,10 @@
 import { create } from "zustand";
 import { api, Space, Project } from "./api";
 
+/// The built-in "Assistant" — a virtual project at the home directory.
+export const ASSISTANT_ID = "a5515700-0000-4000-8000-000000000001";
+const ASSISTANT: Project = { id: ASSISTANT_ID, name: "Assistant", path: "", runtime: { kind: "native" }, added_at: "" };
+
 interface HelmState {
   spaces: Space[];
   selectedProjectId?: string;
@@ -18,5 +22,5 @@ export const useHelm = create<HelmState>((set, get) => ({
   selectProject: (id) => set({ selectedProjectId: id }),
   setSession: (projectId, sessionId) =>
     set((s) => ({ sessionByProject: { ...s.sessionByProject, [projectId]: sessionId } })),
-  project: (id) => get().spaces.flatMap((s) => s.projects).find((p) => p.id === id),
+  project: (id) => id === ASSISTANT_ID ? ASSISTANT : get().spaces.flatMap((s) => s.projects).find((p) => p.id === id),
 }));

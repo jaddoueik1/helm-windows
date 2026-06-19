@@ -1,13 +1,21 @@
-import { useHelm } from "../store";
+import { useHelm, ASSISTANT_ID } from "../store";
 import { api } from "../api";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export function Sidebar({ onNewSpace, onOpenGraph }: { onNewSpace: () => void; onOpenGraph: (id: string, name: string) => void }) {
-  const { spaces, selectProject, selectedProjectId, refresh } = useHelm();
+  const { spaces, selectProject, selectedProjectId, refresh, sessionByProject, setSession } = useHelm();
 
   async function addProject(spaceId: string) {
     const picked = await open({ directory: true });
     if (typeof picked === "string") { await api.addProject(spaceId, picked); await refresh(); }
+  }
+
+  async function openAssistant() {
+    if (!sessionByProject[ASSISTANT_ID]) {
+      const res = await api.startSession(ASSISTANT_ID, { cols: 80, rows: 24 });
+      setSession(ASSISTANT_ID, res.session_id);
+    }
+    selectProject(ASSISTANT_ID);
   }
 
   return (
@@ -16,6 +24,12 @@ export function Sidebar({ onNewSpace, onOpenGraph }: { onNewSpace: () => void; o
         <span className="font-semibold accent">Helm</span>
         <button className="text-xs px-2 py-1 rounded bg-white/10" onClick={onNewSpace}>+ Space</button>
       </div>
+      <button
+        onClick={openAssistant}
+        className={`w-full text-left px-2 py-1.5 rounded text-sm flex items-center gap-2 ${selectedProjectId === ASSISTANT_ID ? "bg-accent text-white" : "hover:bg-white/5"}`}
+      >
+        <span>✦</span> Assistant
+      </button>
       {spaces.map((s) => (
         <div key={s.id}>
           <div className="flex items-center justify-between text-sm text-white/70">
