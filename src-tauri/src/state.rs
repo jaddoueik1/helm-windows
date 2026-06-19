@@ -14,6 +14,8 @@ pub struct AppState {
     pub watchers: Mutex<HashMap<String, TranscriptWatcher>>, // keyed by project id
     /// Running remote server handle (Some when remote control is enabled).
     pub remote: Mutex<Option<crate::remote_server::RemoteHandle>>,
+    /// Running ngrok tunnel (Some when public exposure is enabled).
+    pub tunnel: Mutex<Option<crate::ngrok::NgrokTunnel>>,
 }
 
 impl AppState {
@@ -24,6 +26,7 @@ impl AppState {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             watchers: Mutex::new(HashMap::new()),
             remote: Mutex::new(None),
+            tunnel: Mutex::new(None),
         }
     }
 }

@@ -36,7 +36,7 @@ export interface VisNode { id: string; label: string; group?: unknown; title?: s
 export interface VisEdge { from: string; to: string; label?: string; title?: string; }
 export interface VisGraph { nodes: VisNode[]; edges: VisEdge[]; total_nodes: number; shown_nodes: number; truncated: boolean; directed: boolean; }
 
-export interface RemoteInfo { running: boolean; port: number; token: string; url: string; qr_svg: string; }
+export interface RemoteInfo { running: boolean; port: number; token: string; url: string; qr_svg: string; public: boolean; }
 
 export const api = {
   loadWorkspace: () => invoke<Space[]>("load_workspace"),
@@ -69,6 +69,8 @@ export const api = {
   startRemote: (port?: number) => invoke<RemoteInfo>("start_remote", { port }),
   stopRemote: () => invoke("stop_remote"),
   remoteInfo: () => invoke<RemoteInfo>("remote_info"),
+  startTunnel: () => invoke<RemoteInfo>("start_tunnel"),
+  stopTunnel: () => invoke("stop_tunnel"),
 };
 
 export function onPtyData(sessionId: string, cb: (b64: string) => void): Promise<UnlistenFn> {

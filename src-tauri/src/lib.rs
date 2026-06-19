@@ -11,6 +11,7 @@ mod kg_cmd;
 mod remote_state;
 mod remote_server;
 mod remote_cmd;
+mod ngrok;
 
 use state::AppState;
 
@@ -44,6 +45,8 @@ pub fn run() {
             remote_cmd::start_remote,
             remote_cmd::stop_remote,
             remote_cmd::remote_info,
+            remote_cmd::start_tunnel,
+            remote_cmd::stop_tunnel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

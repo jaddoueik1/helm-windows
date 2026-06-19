@@ -52,7 +52,13 @@ export function SettingsView({ onClose }: { onClose: () => void }) {
               <div className="text-white/60 break-all">{remote.url}</div>
               <div className="text-xs">Pairing code: <span className="font-mono accent">{remote.token}</span></div>
               <div className="bg-white rounded p-2 w-fit" dangerouslySetInnerHTML={{ __html: remote.qr_svg }} />
-              <div className="text-[11px] text-white/40">Scan on a phone on the same network. (Public access via ngrok and push notifications come in later phases.)</div>
+              <div className="text-[11px] text-white/40">{remote.public ? "Public HTTPS tunnel — pair from anywhere." : "Scan on a phone on the same network. (Push notifications come in a later phase.)"}</div>
+              <button
+                onClick={async () => { if (remote.public) { await api.stopTunnel(); setRemote(await api.remoteInfo()); } else { setRemote(await api.startTunnel()); } }}
+                className={`text-xs px-2 py-1 rounded ${remote.public ? "bg-red-500/20 text-red-300" : "bg-white/10"}`}
+              >
+                {remote.public ? "Disable public (ngrok)" : "Expose publicly (ngrok)"}
+              </button>
             </div>
           )}
         </div>
