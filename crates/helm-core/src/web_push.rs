@@ -73,6 +73,38 @@ pub fn encrypt(payload: &[u8], p256dh: &[u8], auth: &[u8], salt: &[u8], ephemera
     Some(body)
 }
 
+/// SSRF guard for push endpoints (defense-in-depth — a paired client is already
+/// trusted). Require `https` and reject `localhost` or a private/loopback/
+/// link-local IP literal. Hostnames (real push services) pass; a hostname that
+/// resolves to a private IP is not blocked here (acceptable under the pairing
+/// threat model). The send path additionally disables redirect-following.
+pub fn is_safe_push_endpoint(endpoint: &str) -> bool {
+    use std::net::IpAddr;
+    let Some((scheme, rest)) = endpoint.split_once("://") else { return false; };
+    if !scheme.eq_ignore_ascii_case("https") { return false; }
+    let mut host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if let Some((_, h)) = host.rsplit_once('@') { host = h; } // strip userinfo
+    let host = if let Some(inner) = host.strip_prefix('[').and_then(|h| h.split(']').next()) {
+        inner // [IPv6]
+    } else if let Some((h, p)) = host.rsplit_once(':') {
+        if !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) { h } else { host }
+    } else {
+        host
+    };
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") { return false; }
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => !(v4.is_loopback() || v4.is_private() || v4.is_link_local()
+            || v4.is_unspecified() || v4.is_broadcast() || v4.octets()[0] == 0),
+        Ok(IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            !(v6.is_loopback() || v6.is_unspecified()
+                || (s[0] & 0xfe00) == 0xfc00   // fc00::/7 ULA
+                || (s[0] & 0xffc0) == 0xfe80)  // fe80::/10 link-local
+        }
+        Err(_) => true, // a hostname (public push service)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,5 +142,19 @@ mod tests {
 
         let body = encrypt(plaintext, &ua_public, &auth, &salt, &ephemeral).unwrap();
         assert_eq!(b64url(&body), expected);
+    }
+
+    #[test]
+    fn push_endpoint_ssrf_guard() {
+        assert!(is_safe_push_endpoint("https://fcm.googleapis.com/fcm/send/abc"));
+        assert!(is_safe_push_endpoint("https://web.push.apple.com/x"));
+        assert!(!is_safe_push_endpoint("http://fcm.googleapis.com/x")); // not https
+        assert!(!is_safe_push_endpoint("https://localhost/x"));
+        assert!(!is_safe_push_endpoint("https://127.0.0.1/x"));
+        assert!(!is_safe_push_endpoint("https://10.0.0.5/x"));
+        assert!(!is_safe_push_endpoint("https://192.168.1.1:8080/x"));
+        assert!(!is_safe_push_endpoint("https://169.254.1.1/x"));
+        assert!(!is_safe_push_endpoint("https://[::1]/x"));
+        assert!(!is_safe_push_endpoint("not a url"));
     }
 }

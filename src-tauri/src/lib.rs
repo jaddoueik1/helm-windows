@@ -14,6 +14,7 @@ mod remote_cmd;
 mod ngrok;
 mod push;
 mod hooks;
+mod secure_fs;
 
 use state::AppState;
 

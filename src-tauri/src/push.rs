@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use parking_lot::Mutex;
-use helm_core::web_push::{b64url_decode, encrypt, generate_vapid_private_key, vapid_jwt, vapid_public_key_b64url, PushSubscription};
+use helm_core::web_push::{b64url_decode, encrypt, generate_vapid_private_key, is_safe_push_endpoint, vapid_jwt, vapid_public_key_b64url, PushSubscription};
 use p256::SecretKey;
 
 fn helm_dir() -> PathBuf { dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("Helm") }
@@ -13,8 +13,8 @@ fn subs_path() -> PathBuf { helm_dir().join("push-subscriptions.json") }
 pub fn vapid_private() -> Vec<u8> {
     if let Ok(b) = std::fs::read(vapid_path()) { if b.len() == 32 { return b; } }
     let key = generate_vapid_private_key();
-    let _ = std::fs::create_dir_all(helm_dir());
-    let _ = std::fs::write(vapid_path(), &key);
+    crate::secure_fs::ensure_private_dir(&helm_dir());
+    crate::secure_fs::write_private(&vapid_path(), &key);
     key
 }
 
@@ -33,8 +33,8 @@ impl PushStore {
     pub fn add(&self, s: PushSubscription) {
         let mut v = self.subs.lock();
         if !v.iter().any(|x| x.endpoint == s.endpoint) { v.push(s); }
-        let _ = std::fs::create_dir_all(helm_dir());
-        let _ = std::fs::write(subs_path(), serde_json::to_vec(&*v).unwrap_or_default());
+        crate::secure_fs::ensure_private_dir(&helm_dir());
+        crate::secure_fs::write_private(&subs_path(), &serde_json::to_vec(&*v).unwrap_or_default());
     }
 }
 
@@ -48,6 +48,7 @@ fn origin_of(endpoint: &str) -> Option<String> {
 
 /// Send a push to one subscriber (blocking HTTPS POST). Returns whether accepted.
 pub fn send_one(sub: &PushSubscription, payload: &[u8], vapid_raw: &[u8], subject: &str) -> bool {
+    if !is_safe_push_endpoint(&sub.endpoint) { return false; } // SSRF guard (defense-in-depth)
     let (Some(p256dh), Some(auth)) = (b64url_decode(&sub.p256dh), b64url_decode(&sub.auth)) else { return false; };
     let salt = rand_16();
     let ephemeral = SecretKey::random(&mut rand_core::OsRng);
@@ -57,7 +58,10 @@ pub fn send_one(sub: &PushSubscription, payload: &[u8], vapid_raw: &[u8], subjec
     let exp = now() + 12 * 3600;
     let (Some(jwt), pubk) = (vapid_jwt(vapid_raw, &audience, subject, exp), vapid_public_key_b64url(vapid_raw).unwrap_or_default()) else { return false; };
 
-    ureq::post(&sub.endpoint)
+    // Disable redirect-following so a push service can't redirect us to an
+    // internal address (SSRF re-validation would otherwise be needed).
+    let agent = ureq::builder().redirects(0).build();
+    agent.post(&sub.endpoint)
         .set("Content-Encoding", "aes128gcm")
         .set("Content-Type", "application/octet-stream")
         .set("TTL", "60")

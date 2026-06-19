@@ -241,6 +241,7 @@ async fn api_push_subscribe(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body
         v.get("keys").and_then(|k| k.get("p256dh")).and_then(Value::as_str),
         v.get("keys").and_then(|k| k.get("auth")).and_then(Value::as_str),
     ) else { return json(serde_json::json!({ "ok": false })); };
+    if !helm_core::web_push::is_safe_push_endpoint(ep) { return json(serde_json::json!({ "ok": false })); }
     ctx.push.add(helm_core::web_push::PushSubscription { endpoint: ep.into(), p256dh: p.into(), auth: a.into() });
     json(serde_json::json!({ "ok": true }))
 }
