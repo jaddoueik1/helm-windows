@@ -1,13 +1,19 @@
 import { useEffect, useState } from "react";
-import { api, DetectedRuntimes } from "../api";
+import { api, DetectedRuntimes, RemoteInfo } from "../api";
 
 export function SettingsView({ onClose }: { onClose: () => void }) {
   const [rt, setRt] = useState<DetectedRuntimes | null>(null);
-  useEffect(() => { api.detectRuntimes().then(setRt); }, []);
+  const [remote, setRemote] = useState<RemoteInfo | null>(null);
+  useEffect(() => { api.detectRuntimes().then(setRt); api.remoteInfo().then(setRemote); }, []);
+
+  async function toggleRemote() {
+    if (remote?.running) { await api.stopRemote(); setRemote(await api.remoteInfo()); }
+    else { setRemote(await api.startRemote()); }
+  }
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center" onClick={onClose}>
-      <div className="bg-[#1c1925] p-5 rounded-xl w-[28rem] space-y-4" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-[#1c1925] p-5 rounded-xl w-[28rem] max-h-[88vh] overflow-y-auto space-y-4" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <h2 className="font-semibold">Settings · Runtimes</h2>
           <button onClick={() => api.detectRuntimes().then(setRt)} className="text-xs px-2 py-1 rounded bg-white/10">Re-detect</button>
@@ -33,6 +39,24 @@ export function SettingsView({ onClose }: { onClose: () => void }) {
           ))}
           {rt && !rt.native && rt.wsl.length === 0 && <div className="text-white/50 text-xs">No runtimes detected. Install Claude Code natively or in WSL.</div>}
         </div>
+
+        <div className="rounded border border-white/10 p-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-medium">Remote (phone control)</span>
+            <button onClick={toggleRemote} className={`text-xs px-2 py-1 rounded ${remote?.running ? "bg-red-500/20 text-red-300" : "bg-accent text-white"}`}>
+              {remote?.running ? "Stop" : "Start"}
+            </button>
+          </div>
+          {remote?.running && (
+            <div className="space-y-2 text-sm">
+              <div className="text-white/60 break-all">{remote.url}</div>
+              <div className="text-xs">Pairing code: <span className="font-mono accent">{remote.token}</span></div>
+              <div className="bg-white rounded p-2 w-fit" dangerouslySetInnerHTML={{ __html: remote.qr_svg }} />
+              <div className="text-[11px] text-white/40">Scan on a phone on the same network. (Public access via ngrok and push notifications come in later phases.)</div>
+            </div>
+          )}
+        </div>
+
         <div className="flex justify-end">
           <button className="px-3 py-1 rounded bg-accent text-white" onClick={onClose}>Done</button>
         </div>
