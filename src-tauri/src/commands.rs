@@ -78,7 +78,7 @@ pub fn detect_runtimes(state: State<AppState>) -> crate::runtime_probe::Detected
 }
 
 /// Resolve the transcript folder for a project from its runtime + detected roots.
-fn project_transcript_dir(state: &AppState, project: &Project) -> Option<std::path::PathBuf> {
+pub(crate) fn project_transcript_dir(state: &AppState, project: &Project) -> Option<std::path::PathBuf> {
     let rts = state.runtimes.lock();
     let root = match &project.runtime {
         ClaudeRuntime::Native => rts.native.as_ref().map(|o| o.projects_root.clone()),
@@ -94,7 +94,7 @@ fn project_transcript_dir(state: &AppState, project: &Project) -> Option<std::pa
 /// runtime. Native runs `claude.exe` in the Windows project dir; WSL runs
 /// `wsl -d <distro> --cd <linux dir> -- claude` so Claude starts in the project
 /// directory *inside* the distro (a bare `wsl.exe` would default to $HOME).
-fn claude_invocation(state: &AppState, project: &Project) -> Option<(String, Vec<String>, String)> {
+pub(crate) fn claude_invocation(state: &AppState, project: &Project) -> Option<(String, Vec<String>, String)> {
     let rts = state.runtimes.lock();
     match &project.runtime {
         ClaudeRuntime::Native => {
@@ -124,12 +124,22 @@ pub fn start_session(
     let (exe, prefix, spawn_cwd) = claude_invocation(&state, &project).ok_or("claude not available for this runtime")?;
     let session_id = Uuid::new_v4().to_string();
 
+    // If the project's space has a built knowledge graph, inject its MCP config
+    // (path-translated to the runtime where claude runs).
+    let mcp_config = state.store.lock().space_of_project(project_id)
+        .and_then(crate::kg_service::mcp_config_if_built)
+        .map(|win_path| match &project.runtime {
+            ClaudeRuntime::Native => win_path.clone(),
+            ClaudeRuntime::Wsl { .. } => helm_core::path_map::windows_to_wsl(&win_path).unwrap_or(win_path),
+        });
+
     let core_args = build_new_session_args(
         &session_id,
         prompt.as_deref(),
         model.as_deref(),
         permission_mode.unwrap_or(PermissionMode::Default),
         None,
+        mcp_config.as_deref(),
     );
     let mut args = prefix;
     args.extend(core_args);

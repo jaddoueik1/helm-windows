@@ -5,6 +5,9 @@ mod pty_host;
 mod watcher;
 mod commands;
 mod notifier;
+mod usage_cmd;
+mod kg_service;
+mod kg_cmd;
 
 use state::AppState;
 
@@ -30,6 +33,11 @@ pub fn run() {
             commands::git_status,
             commands::git_diff,
             notifier::notify_session_exit,
+            usage_cmd::fetch_usage,
+            usage_cmd::session_usage,
+            kg_cmd::graph_status,
+            kg_cmd::get_graph_viz,
+            kg_cmd::build_graph,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
