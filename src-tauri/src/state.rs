@@ -16,6 +16,8 @@ pub struct AppState {
     pub remote: Mutex<Option<crate::remote_server::RemoteHandle>>,
     /// Running ngrok tunnel (Some when public exposure is enabled).
     pub tunnel: Mutex<Option<crate::ngrok::NgrokTunnel>>,
+    /// Persisted Web Push subscriptions.
+    pub push: Arc<crate::push::PushStore>,
 }
 
 impl AppState {
@@ -27,6 +29,7 @@ impl AppState {
             watchers: Mutex::new(HashMap::new()),
             remote: Mutex::new(None),
             tunnel: Mutex::new(None),
+            push: Arc::new(crate::push::PushStore::load()),
         }
     }
 }

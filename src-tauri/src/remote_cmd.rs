@@ -41,8 +41,10 @@ pub fn start_remote(app: AppHandle, state: State<AppState>, port: Option<u16>) -
     let port = port.unwrap_or(8765);
     let handle = crate::remote_server::start(
         app, token.clone(), port,
-        state.store.clone(), state.runtimes.clone(), state.sessions.clone(),
+        state.store.clone(), state.runtimes.clone(), state.sessions.clone(), state.push.clone(),
     ).map_err(|e| e.to_string())?;
+    // Install Claude hooks (baking in token+port) so sessions can ping /internal/attention.
+    crate::hooks::install(&token, port);
     let info = info_from(port, &token, None);
     *guard = Some(handle);
     Ok(info)

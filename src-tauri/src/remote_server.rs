@@ -27,6 +27,9 @@ struct Ctx {
     store: Arc<Mutex<WorkspaceStore>>,
     runtimes: Arc<Mutex<DetectedRuntimes>>,
     sessions: Arc<Mutex<HashMap<String, Arc<PtyHost>>>>,
+    push: Arc<crate::push::PushStore>,
+    /// Foreground `/ws/events` listeners (attention banners).
+    events: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<String>>>>,
 }
 
 /// Handle to a running server: dropping/aborting it stops the server.
@@ -65,8 +68,10 @@ fn asset(body: &'static str, ct: &'static str) -> Response {
 pub fn start(app: AppHandle, token: String, port: u16,
              store: Arc<Mutex<WorkspaceStore>>,
              runtimes: Arc<Mutex<DetectedRuntimes>>,
-             sessions: Arc<Mutex<HashMap<String, Arc<PtyHost>>>>) -> std::io::Result<RemoteHandle> {
-    let ctx = Ctx { token: Arc::new(token.clone()), app, store, runtimes, sessions };
+             sessions: Arc<Mutex<HashMap<String, Arc<PtyHost>>>>,
+             push: Arc<crate::push::PushStore>) -> std::io::Result<RemoteHandle> {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let ctx = Ctx { token: Arc::new(token.clone()), app, store, runtimes, sessions, push, events };
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
 
@@ -86,6 +91,10 @@ pub fn start(app: AppHandle, token: String, port: u16,
         .route("/api/project/add", post(api_project_add))
         .route("/api/project/remove", post(api_project_remove))
         .route("/ws/term/:id", get(ws_term))
+        .route("/api/vapid", get(api_vapid))
+        .route("/api/push/subscribe", post(api_push_subscribe))
+        .route("/ws/events", get(ws_events))
+        .route("/internal/attention", post(api_attention))
         .with_state(ctx);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -217,6 +226,66 @@ fn parse_resize(t: &str) -> Option<(u16, u16)> {
     let v: Value = serde_json::from_str(t).ok()?;
     let a = v.get("helm_resize")?.as_array()?;
     Some((a.first()?.as_u64()? as u16, a.get(1)?.as_u64()? as u16))
+}
+
+async fn api_vapid(AxState(ctx): AxState<Ctx>, headers: HeaderMap) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    json(serde_json::json!({ "publicKey": crate::push::vapid_public() }))
+}
+
+async fn api_push_subscribe(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let (Some(ep), Some(p), Some(a)) = (
+        v.get("endpoint").and_then(Value::as_str),
+        v.get("keys").and_then(|k| k.get("p256dh")).and_then(Value::as_str),
+        v.get("keys").and_then(|k| k.get("auth")).and_then(Value::as_str),
+    ) else { return json(serde_json::json!({ "ok": false })); };
+    ctx.push.add(helm_core::web_push::PushSubscription { endpoint: ep.into(), p256dh: p.into(), auth: a.into() });
+    json(serde_json::json!({ "ok": true }))
+}
+
+async fn ws_events(AxState(ctx): AxState<Ctx>, ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(move |socket| handle_events(socket, ctx))
+}
+
+/// Foreground attention channel: first text frame is the token; then the socket
+/// receives attention JSON frames pushed from `/internal/attention`.
+async fn handle_events(mut socket: WebSocket, ctx: Ctx) {
+    match socket.recv().await {
+        Some(Ok(Message::Text(t))) if constant_time_eq(&t, &ctx.token) => {}
+        _ => return,
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    ctx.events.lock().push(tx);
+    while let Some(msg) = rx.recv().await {
+        if socket.send(Message::Text(msg)).await.is_err() { break; }
+    }
+}
+
+/// Hook endpoint: a session needs attention → foreground banner + Web Push + toast.
+async fn api_attention(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let event = v.get("event").and_then(Value::as_str).unwrap_or("");
+    let cwd = v.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let (title, btext) = helm_core::remote::attention_text(
+        event, cwd,
+        v.get("message").and_then(Value::as_str).unwrap_or(""),
+        v.get("last").and_then(Value::as_str).unwrap_or(""));
+
+    // 1) foreground banner to /ws/events listeners (drop dead senders)
+    let msg = serde_json::json!({ "type": "attention", "title": title, "body": btext, "event": event }).to_string();
+    ctx.events.lock().retain(|tx| tx.send(msg.clone()).is_ok());
+    // 2) background web push (blocking HTTPS — off the async runtime)
+    let store = ctx.push.clone();
+    let (t2, b2) = (title.clone(), btext.clone());
+    std::thread::spawn(move || crate::push::send_all(&store, &crate::push::vapid_private(), &t2, &b2));
+    // 3) desktop toast
+    use tauri_plugin_notification::NotificationExt;
+    let _ = ctx.app.notification().builder().title(title).body(btext).show();
+
+    json(serde_json::json!({ "ok": true }))
 }
 
 /// A 26-char (~130-bit) token from the OS CSPRNG.

@@ -1,6 +1,12 @@
 /// The Python hook script: records each session's hook payload to `hooks_dir`,
 /// and POSTs `attention_url` (with the pairing token) on Notification/Stop.
 pub fn hook_script(token: &str, attention_url: &str, hooks_dir: &str) -> String {
+    // Emit each interpolated value as a JSON string literal (valid Python literal
+    // with correct quoting/escaping) so arbitrary path/token/url content can never
+    // break out of the surrounding string — no code injection via format!.
+    let token = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into());
+    let attention_url = serde_json::to_string(attention_url).unwrap_or_else(|_| "\"\"".into());
+    let hooks_dir = serde_json::to_string(hooks_dir).unwrap_or_else(|_| "\"\"".into());
     format!(r#"#!/usr/bin/env python3
 import sys, json, os, urllib.request
 try:
@@ -10,7 +16,7 @@ except Exception:
 cwd = obj.get("cwd")
 event = obj.get("hook_event_name", "")
 if cwd:
-    hooks_dir = r"{hooks_dir}"
+    hooks_dir = {hooks_dir}
     try:
         os.makedirs(hooks_dir, exist_ok=True)
         name = "".join(c if c.isalnum() else "-" for c in cwd) + ".json"
@@ -27,8 +33,8 @@ if event in ("Notification", "Stop"):
             "message": obj.get("message", ""),
             "last": obj.get("last_assistant_message", ""),
         }}).encode()
-        req = urllib.request.Request("{attention_url}", data=body,
-            headers={{"Content-Type": "application/json", "x-helm-token": "{token}"}})
+        req = urllib.request.Request({attention_url}, data=body,
+            headers={{"Content-Type": "application/json", "x-helm-token": {token}}})
         urllib.request.urlopen(req, timeout=3)
     except Exception:
         pass

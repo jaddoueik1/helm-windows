@@ -124,7 +124,11 @@ pub(crate) fn start_session_core(
             ClaudeRuntime::Wsl { .. } => helm_core::path_map::windows_to_wsl(&win).unwrap_or(win),
         });
 
-    let core_args = build_new_session_args(&session_id, None, None, PermissionMode::Default, None, mcp_config.as_deref());
+    let settings = crate::hooks::settings_if_installed().map(|win| match &project.runtime {
+        ClaudeRuntime::Native => win.clone(),
+        ClaudeRuntime::Wsl { .. } => helm_core::path_map::windows_to_wsl(&win).unwrap_or(win),
+    });
+    let core_args = build_new_session_args(&session_id, None, None, PermissionMode::Default, settings.as_deref(), mcp_config.as_deref());
     let mut args = prefix; args.extend(core_args);
 
     let id_d = session_id.clone(); let app_d = app.clone();
@@ -187,12 +191,18 @@ pub fn start_session(
             ClaudeRuntime::Wsl { .. } => helm_core::path_map::windows_to_wsl(&win_path).unwrap_or(win_path),
         });
 
+    // If remote hooks are installed, launch with their --settings (path-translated).
+    let settings = crate::hooks::settings_if_installed().map(|win| match &project.runtime {
+        ClaudeRuntime::Native => win.clone(),
+        ClaudeRuntime::Wsl { .. } => helm_core::path_map::windows_to_wsl(&win).unwrap_or(win),
+    });
+
     let core_args = build_new_session_args(
         &session_id,
         prompt.as_deref(),
         model.as_deref(),
         permission_mode.unwrap_or(PermissionMode::Default),
-        None,
+        settings.as_deref(),
         mcp_config.as_deref(),
     );
     let mut args = prefix;
