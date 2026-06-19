@@ -2,7 +2,7 @@ import { useHelm } from "../store";
 import { api } from "../api";
 import { open } from "@tauri-apps/plugin-dialog";
 
-export function Sidebar({ onNewSpace }: { onNewSpace: () => void }) {
+export function Sidebar({ onNewSpace, onOpenGraph }: { onNewSpace: () => void; onOpenGraph: (id: string, name: string) => void }) {
   const { spaces, selectProject, selectedProjectId, refresh } = useHelm();
 
   async function addProject(spaceId: string) {
@@ -20,7 +20,10 @@ export function Sidebar({ onNewSpace }: { onNewSpace: () => void }) {
         <div key={s.id}>
           <div className="flex items-center justify-between text-sm text-white/70">
             <span>{s.name}</span>
-            <button className="text-xs opacity-60 hover:opacity-100" onClick={() => addProject(s.id)}>+ Project</button>
+            <div className="flex gap-2">
+              <button className="text-xs opacity-60 hover:opacity-100" onClick={() => onOpenGraph(s.id, s.name)}>Graph</button>
+              <button className="text-xs opacity-60 hover:opacity-100" onClick={() => addProject(s.id)}>+ Project</button>
+            </div>
           </div>
           <div className="mt-1 space-y-0.5">
             {s.projects.map((p) => (

@@ -5,8 +5,9 @@ import { ConversationView } from "./ConversationView";
 import { DiffView } from "./DiffView";
 import { HistoryView } from "./HistoryView";
 import { NewSessionSheet } from "./NewSessionSheet";
+import { UsageView } from "./UsageView";
 
-type Tab = "terminal" | "conversation" | "diffs" | "history";
+type Tab = "terminal" | "conversation" | "diffs" | "history" | "usage";
 
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const { project, sessionByProject } = useHelm();
@@ -16,7 +17,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const sessionId = sessionByProject[projectId];
   if (!p) return null;
 
-  const tabs: Tab[] = ["terminal", "conversation", "diffs", "history"];
+  const tabs: Tab[] = ["terminal", "conversation", "diffs", "history", "usage"];
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 px-4 py-2 border-b border-white/10">
@@ -42,6 +43,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           : <Empty label="Start a session to see its conversation." />)}
         {tab === "diffs" && <DiffView projectId={projectId} />}
         {tab === "history" && <HistoryView projectId={projectId} />}
+        {tab === "usage" && <UsageView projectId={projectId} />}
       </div>
       {showNew && <NewSessionSheet projectId={projectId} onStarted={() => setTab("terminal")} onClose={() => setShowNew(false)} />}
     </div>

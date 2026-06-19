@@ -21,6 +21,21 @@ export interface GitStatus { is_repository: boolean; branch?: string; ahead: num
 export interface RuntimeOption { runtime: ClaudeRuntime; claude_path?: string; projects_root: string; available: boolean; }
 export interface DetectedRuntimes { native?: RuntimeOption; wsl: RuntimeOption[]; }
 
+export interface UsageSummary {
+  turns: number; input_tokens: number; output_tokens: number;
+  cache_creation_tokens: number; cache_read_tokens: number; models: string[]; last_context_tokens: number;
+}
+export interface UsageLimit { label: string; percent: number; resets?: string; }
+export interface UsageSection { title: string; subtitle?: string; items: string[]; }
+export interface UsageReport { headline?: string; note?: string; limits: UsageLimit[]; sections: UsageSection[]; raw: string; }
+export interface UsageResult { report: UsageReport; succeeded: boolean; }
+
+export interface KGStatus { nodes: number; edges: number; project_count: number; built_at?: string; }
+export interface KGBuildResult { success: boolean; status: KGStatus; message: string; }
+export interface VisNode { id: string; label: string; group?: unknown; title?: string; }
+export interface VisEdge { from: string; to: string; label?: string; title?: string; }
+export interface VisGraph { nodes: VisNode[]; edges: VisEdge[]; total_nodes: number; shown_nodes: number; truncated: boolean; directed: boolean; }
+
 export const api = {
   loadWorkspace: () => invoke<Space[]>("load_workspace"),
   addSpace: (name: string, symbol?: string) => invoke<Space>("add_space", { name, symbol }),
@@ -44,6 +59,11 @@ export const api = {
   gitStatus: (projectId: string) => invoke<GitStatus>("git_status", { projectId }),
   gitDiff: (projectId: string, file?: string) => invoke<string>("git_diff", { projectId, file }),
   notifyExit: (title: string, body: string) => invoke("notify_session_exit", { title, body }),
+  fetchUsage: (projectId: string) => invoke<UsageResult>("fetch_usage", { projectId }),
+  sessionUsage: (projectId: string, sessionId: string) => invoke<UsageSummary>("session_usage", { projectId, sessionId }),
+  graphStatus: (spaceId: string) => invoke<KGStatus>("graph_status", { spaceId }),
+  getGraphViz: (spaceId: string, nodeLimit?: number) => invoke<VisGraph | null>("get_graph_viz", { spaceId, nodeLimit }),
+  buildGraph: (spaceId: string) => invoke<KGBuildResult>("build_graph", { spaceId }),
 };
 
 export function onPtyData(sessionId: string, cb: (b64: string) => void): Promise<UnlistenFn> {
@@ -54,4 +74,7 @@ export function onPtyExit(sessionId: string, cb: (code: number) => void): Promis
 }
 export function onTranscriptChanged(projectId: string, cb: () => void): Promise<UnlistenFn> {
   return listen(`transcript://${projectId}/changed`, () => cb());
+}
+export function onKgLog(spaceId: string, cb: (line: string) => void): Promise<UnlistenFn> {
+  return listen<string>(`kg://${spaceId}/log`, (e) => cb(e.payload));
 }
