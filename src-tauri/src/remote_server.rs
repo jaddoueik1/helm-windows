@@ -90,6 +90,7 @@ pub fn start(app: AppHandle, token: String, port: u16,
         .route("/api/space/delete", post(api_space_delete))
         .route("/api/project/add", post(api_project_add))
         .route("/api/project/remove", post(api_project_remove))
+        .route("/api/mkdir", post(api_mkdir))
         .route("/ws/term/:id", get(ws_term))
         .route("/api/vapid", get(api_vapid))
         .route("/api/push/subscribe", post(api_push_subscribe))
@@ -172,6 +173,21 @@ async fn api_project_remove(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body
     let Some(id) = v.get("id").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s).ok()) else { return ok_json(false); };
     ctx.store.lock().remove_project(id);
     ok_json(true)
+}
+
+/// Create a folder (a single validated component) inside the browsed directory.
+async fn api_mkdir(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let (Some(path), Some(name)) = (v.get("path").and_then(Value::as_str), v.get("name").and_then(Value::as_str)) else {
+        return json(serde_json::json!({ "ok": false }));
+    };
+    if path.is_empty() || !helm_core::remote::safe_dir_name(name) {
+        return json(serde_json::json!({ "ok": false }));
+    }
+    let dir = std::path::Path::new(path).join(name);
+    let ok = std::fs::create_dir_all(&dir).is_ok() && dir.is_dir();
+    json(serde_json::json!({ "ok": ok, "path": dir.to_string_lossy() }))
 }
 
 /// Terminal WS: first text frame is the token; then frames are input or a

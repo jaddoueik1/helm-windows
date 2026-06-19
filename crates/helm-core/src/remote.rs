@@ -34,6 +34,12 @@ fn last_component(path: &str) -> Option<String> {
     p.rsplit(['/', '\\']).next().filter(|s| !s.is_empty()).map(String::from)
 }
 
+/// A directory name safe to create as a direct child (no traversal/separators).
+pub fn safe_dir_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".."
+        && !name.contains('/') && !name.contains('\\') && !name.contains('\0')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,5 +69,16 @@ mod tests {
         let (t2, b2) = attention_text("Stop", r"C:\code\app", "", "All done now");
         assert_eq!(t2, "app");
         assert_eq!(b2, "Done: All done now");
+    }
+
+    #[test]
+    fn safe_dir_name_rejects_traversal() {
+        assert!(safe_dir_name("proj"));
+        assert!(safe_dir_name("My App"));
+        assert!(!safe_dir_name(""));
+        assert!(!safe_dir_name("."));
+        assert!(!safe_dir_name(".."));
+        assert!(!safe_dir_name("a/b"));
+        assert!(!safe_dir_name("a\\b"));
     }
 }

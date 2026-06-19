@@ -99,7 +99,10 @@
   <div id="browse-bar"><button class="soft" onclick="closeBrowse()">Cancel</button>
     <span id="browse-path" class="grow"></span></div>
   <div id="browse-list"></div>
-  <div id="browse-foot"><button onclick="addHere()">＋ Add this folder as a project</button></div>
+  <div id="browse-foot">
+    <button class="soft" style="margin-bottom:8px" onclick="newFolder()">＋ New Folder</button>
+    <button onclick="addHere()">＋ Add this folder as a project</button>
+  </div>
 </div>
 
 <script>
@@ -226,6 +229,9 @@ async function browse(path){
     list.innerHTML='<div class="muted" style="padding:14px">Could not load folders: '+err+'</div>';
   }
 }
+async function newFolder(){ const n=prompt('New folder name'); if(!n||!n.trim()) return;
+  const r=await post('/api/mkdir',{path:browsePath,name:n.trim()}); const j=await r.json();
+  if(!j.ok){ alert('Could not create that folder.'); return; } browse(j.path); }
 async function addHere(){ const r=await post('/api/project/add',{spaceId:browseSpaceId,path:browsePath}); const j=await r.json();
   if(!j.ok){ alert('Could not add this folder.'); return; } closeBrowse(); refresh(); }
 async function removeProject(id,name){ if(!confirm('Remove “'+name+'” from this space? (your files are untouched)')) return; await post('/api/project/remove',{id}); refresh(); }
