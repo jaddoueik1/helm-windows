@@ -1,0 +1,243 @@
+use base64::Engine;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+use uuid::Uuid;
+
+use helm_core::model::{ClaudeRuntime, Project, Space};
+use helm_core::session::{build_new_session_args, build_resume_args, PermissionMode};
+use helm_core::transcript::{parse_events, summarize, TranscriptEvent, TranscriptSession};
+use helm_core::transcript_path::{encoding_path, transcript_dir};
+use helm_core::git_diff::GitStatus;
+
+use crate::pty_host::PtyHost;
+use crate::watcher::TranscriptWatcher;
+use crate::state::AppState;
+
+#[derive(Serialize)]
+pub struct StartedSession { pub session_id: String }
+
+fn now_iso() -> String {
+    // RFC3339 without pulling chrono: seconds since epoch is enough for ordering,
+    // but we store a readable stamp.
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    format!("{secs}") // opaque, monotonic; UI shows file mtime for activity
+}
+
+#[tauri::command]
+pub fn load_workspace(state: State<AppState>) -> Vec<Space> {
+    state.store.lock().spaces.clone()
+}
+
+#[tauri::command]
+pub fn add_space(state: State<AppState>, name: String, symbol: Option<String>) -> Space {
+    let space = Space { id: Uuid::new_v4(), name, symbol: symbol.unwrap_or_else(|| "folder".into()), projects: vec![] };
+    state.store.lock().add_space(space.clone());
+    space
+}
+
+#[tauri::command]
+pub fn remove_space(state: State<AppState>, space_id: Uuid) {
+    state.store.lock().remove_space(space_id);
+}
+
+/// Pick a runtime for a freshly-added path: a `/...` or `\\wsl` path ⇒ the first
+/// available WSL distro; a drive path ⇒ Native.
+fn runtime_for_path(state: &AppState, path: &str) -> ClaudeRuntime {
+    let rts = state.runtimes.lock();
+    let looks_linux = path.starts_with('/') || path.starts_with(r"\\wsl");
+    if looks_linux {
+        if let Some(opt) = rts.wsl.iter().find(|o| o.available).or_else(|| rts.wsl.first()) {
+            return opt.runtime.clone();
+        }
+    }
+    ClaudeRuntime::Native
+}
+
+#[tauri::command]
+pub fn add_project(state: State<AppState>, space_id: Uuid, path: String, name: Option<String>) -> Option<Project> {
+    let runtime = runtime_for_path(&state, &path);
+    let display = name.unwrap_or_else(|| {
+        path.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or(&path).to_string()
+    });
+    let project = Project { id: Uuid::new_v4(), name: display, path, runtime, added_at: now_iso() };
+    if state.store.lock().add_project(space_id, project.clone()) { Some(project) } else { None }
+}
+
+#[tauri::command]
+pub fn remove_project(state: State<AppState>, project_id: Uuid) {
+    state.store.lock().remove_project(project_id);
+    state.watchers.lock().remove(&project_id.to_string());
+}
+
+#[tauri::command]
+pub fn detect_runtimes(state: State<AppState>) -> crate::runtime_probe::DetectedRuntimes {
+    let detected = crate::runtime_probe::detect();
+    *state.runtimes.lock() = detected.clone();
+    detected
+}
+
+/// Resolve the transcript folder for a project from its runtime + detected roots.
+fn project_transcript_dir(state: &AppState, project: &Project) -> Option<std::path::PathBuf> {
+    let rts = state.runtimes.lock();
+    let root = match &project.runtime {
+        ClaudeRuntime::Native => rts.native.as_ref().map(|o| o.projects_root.clone()),
+        ClaudeRuntime::Wsl { distro } => rts.wsl.iter()
+            .find(|o| matches!(&o.runtime, ClaudeRuntime::Wsl { distro: d } if d == distro))
+            .map(|o| o.projects_root.clone()),
+    }?;
+    let enc = encoding_path(&project.path, &project.runtime)?;
+    Some(transcript_dir(std::path::Path::new(&root), &enc))
+}
+
+/// Build (executable, prefix-args, spawn-cwd) for invoking claude in a project's
+/// runtime. Native runs `claude.exe` in the Windows project dir; WSL runs
+/// `wsl -d <distro> --cd <linux dir> -- claude` so Claude starts in the project
+/// directory *inside* the distro (a bare `wsl.exe` would default to $HOME).
+fn claude_invocation(state: &AppState, project: &Project) -> Option<(String, Vec<String>, String)> {
+    let rts = state.runtimes.lock();
+    match &project.runtime {
+        ClaudeRuntime::Native => {
+            let path = rts.native.as_ref().and_then(|o| o.claude_path.clone())?;
+            Some((path, vec![], project.path.clone()))
+        }
+        ClaudeRuntime::Wsl { distro } => {
+            let linux_dir = encoding_path(&project.path, &project.runtime).unwrap_or_else(|| project.path.clone());
+            let prefix = vec!["-d".into(), distro.clone(), "--cd".into(), linux_dir, "--".into(), "claude".into()];
+            Some(("wsl".into(), prefix, ".".into()))
+        }
+    }
+}
+
+#[tauri::command]
+pub fn start_session(
+    app: AppHandle,
+    state: State<AppState>,
+    project_id: Uuid,
+    prompt: Option<String>,
+    model: Option<String>,
+    permission_mode: Option<PermissionMode>,
+    cols: u16,
+    rows: u16,
+) -> Result<StartedSession, String> {
+    let project = state.store.lock().project(project_id).cloned().ok_or("project not found")?;
+    let (exe, prefix, spawn_cwd) = claude_invocation(&state, &project).ok_or("claude not available for this runtime")?;
+    let session_id = Uuid::new_v4().to_string();
+
+    let core_args = build_new_session_args(
+        &session_id,
+        prompt.as_deref(),
+        model.as_deref(),
+        permission_mode.unwrap_or(PermissionMode::Default),
+        None,
+    );
+    let mut args = prefix;
+    args.extend(core_args);
+
+    let id_for_data = session_id.clone();
+    let app_data = app.clone();
+    let id_for_exit = session_id.clone();
+    let app_exit = app.clone();
+
+    let host = PtyHost::spawn(
+        &exe, &args, &spawn_cwd, &[], cols, rows,
+        move |bytes| {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let _ = app_data.emit(&format!("pty://{id_for_data}/data"), b64);
+        },
+        move |code| {
+            let _ = app_exit.emit(&format!("pty://{id_for_exit}/exit"), code);
+        },
+    ).map_err(|e| e.to_string())?;
+
+    state.sessions.lock().insert(session_id.clone(), host);
+
+    // Start (or refresh) the transcript watcher for this project.
+    if let Some(dir) = project_transcript_dir(&state, &project) {
+        let app_w = app.clone();
+        let pid = project_id.to_string();
+        if let Ok(watcher) = TranscriptWatcher::start(dir, move || {
+            let _ = app_w.emit(&format!("transcript://{pid}/changed"), ());
+        }) {
+            state.watchers.lock().insert(project_id.to_string(), watcher);
+        }
+    }
+
+    Ok(StartedSession { session_id })
+}
+
+#[tauri::command]
+pub fn write_stdin(state: State<AppState>, session_id: String, data: String) {
+    if let Some(host) = state.sessions.lock().get(&session_id) {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).unwrap_or_default();
+        host.write_input(&bytes);
+    }
+}
+
+#[tauri::command]
+pub fn resize_pty(state: State<AppState>, session_id: String, cols: u16, rows: u16) {
+    if let Some(host) = state.sessions.lock().get(&session_id) {
+        host.resize(cols, rows);
+    }
+}
+
+#[tauri::command]
+pub fn read_conversation(state: State<AppState>, project_id: Uuid, session_id: String) -> Vec<TranscriptEvent> {
+    let Some(project) = state.store.lock().project(project_id).cloned() else { return vec![]; };
+    let Some(dir) = project_transcript_dir(&state, &project) else { return vec![]; };
+    let file = dir.join(format!("{session_id}.jsonl"));
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    parse_events(&text)
+}
+
+#[tauri::command]
+pub fn list_history(state: State<AppState>, project_id: Uuid) -> Vec<TranscriptSession> {
+    let Some(project) = state.store.lock().project(project_id).cloned() else { return vec![]; };
+    let Some(dir) = project_transcript_dir(&state, &project) else { return vec![]; };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return vec![]; };
+    let mut out: Vec<(std::time::SystemTime, TranscriptSession)> = vec![];
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().map(|x| x == "jsonl").unwrap_or(false) {
+            let id = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+            let text = std::fs::read_to_string(&p).unwrap_or_default();
+            let mtime = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            out.push((mtime, summarize(&id, &text)));
+        }
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out.into_iter().map(|(_, s)| s).collect()
+}
+
+#[tauri::command]
+pub fn resume_session(
+    app: AppHandle, state: State<AppState>,
+    project_id: Uuid, session_id: String, model: Option<String>, cols: u16, rows: u16,
+) -> Result<StartedSession, String> {
+    let project = state.store.lock().project(project_id).cloned().ok_or("project not found")?;
+    let (exe, prefix, spawn_cwd) = claude_invocation(&state, &project).ok_or("claude not available")?;
+    let core_args = build_resume_args(&session_id, model.as_deref(), None);
+    let mut args = prefix; args.extend(core_args);
+
+    let id_d = session_id.clone(); let app_d = app.clone();
+    let id_e = session_id.clone(); let app_e = app.clone();
+    let host = PtyHost::spawn(&exe, &args, &spawn_cwd, &[], cols, rows,
+        move |bytes| { let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let _ = app_d.emit(&format!("pty://{id_d}/data"), b64); },
+        move |code| { let _ = app_e.emit(&format!("pty://{id_e}/exit"), code); },
+    ).map_err(|e| e.to_string())?;
+    state.sessions.lock().insert(session_id.clone(), host);
+    Ok(StartedSession { session_id })
+}
+
+#[tauri::command]
+pub fn git_status(state: State<AppState>, project_id: Uuid) -> GitStatus {
+    let Some(project) = state.store.lock().project(project_id).cloned() else { return GitStatus::not_a_repository(); };
+    crate::git_service::status(&project.path, &project.runtime)
+}
+
+#[tauri::command]
+pub fn git_diff(state: State<AppState>, project_id: Uuid, file: Option<String>) -> String {
+    let Some(project) = state.store.lock().project(project_id).cloned() else { return String::new(); };
+    crate::git_service::diff(&project.path, &project.runtime, file.as_deref(), false)
+}
