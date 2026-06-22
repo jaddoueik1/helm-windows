@@ -28,7 +28,7 @@ export function Sidebar({ onNewSpace, onOpenGraph }: { onNewSpace: () => void; o
         onClick={openAssistant}
         className={`w-full text-left px-2 py-1.5 rounded text-sm flex items-center gap-2 ${selectedProjectId === ASSISTANT_ID ? "bg-accent text-white" : "hover:bg-white/5"}`}
       >
-        <span>✦</span> Assistant
+        <span>💬</span> Chat with Oscar
       </button>
       {spaces.map((s) => (
         <div key={s.id}>

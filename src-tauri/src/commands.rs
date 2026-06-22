@@ -112,7 +112,11 @@ pub(crate) fn start_session_core(
     cols: u16,
     rows: u16,
 ) -> Result<String, String> {
-    let project = refs.store.lock().project(project_id).cloned().ok_or("project not found")?;
+    let project = if project_id == ASSISTANT_ID {
+        assistant_project_shared(refs)
+    } else {
+        refs.store.lock().project(project_id).cloned().ok_or("project not found")?
+    };
     let (exe, prefix, spawn_cwd) = claude_invocation_shared(&refs.runtimes, &project)
         .ok_or("claude not available for this runtime")?;
     let session_id = Uuid::new_v4().to_string();
@@ -181,7 +185,22 @@ pub(crate) fn assistant_project(state: &AppState) -> Project {
     } else {
         ClaudeRuntime::Native
     };
-    Project { id: ASSISTANT_ID, name: "Assistant".into(), path: home, runtime, added_at: "0".into() }
+    Project { id: ASSISTANT_ID, name: "Oscar".into(), path: home, runtime, added_at: "0".into() }
+}
+
+/// Like `assistant_project` but from the remote server's `SharedRefs` (no full
+/// `AppState`), so the phone's "Chat with Oscar" can start the session too.
+pub(crate) fn assistant_project_shared(refs: &SharedRefs) -> Project {
+    let home = dirs::home_dir().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
+    let rts = refs.runtimes.lock();
+    let runtime = if rts.native.as_ref().map(|o| o.available).unwrap_or(false) {
+        ClaudeRuntime::Native
+    } else if let Some(w) = rts.wsl.iter().find(|o| o.available).or_else(|| rts.wsl.first()) {
+        w.runtime.clone()
+    } else {
+        ClaudeRuntime::Native
+    };
+    Project { id: ASSISTANT_ID, name: "Oscar".into(), path: home, runtime, added_at: "0".into() }
 }
 
 /// Resolve a project id to a Project, including the virtual Assistant (which is

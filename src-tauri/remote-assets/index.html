@@ -39,6 +39,8 @@
   button.tiny{padding:4px 8px;font-size:12px;}
   button.danger{background:rgba(245,90,90,.16);color:#f5726e;}
   button:active{opacity:.7;}
+  #oscar-btn{width:100%;margin-bottom:4px;padding:14px;font-size:15px;border-radius:12px;
+             background:linear-gradient(135deg,#8b7cff,#5a4ad6);}
   input{font:inherit;background:var(--surface);border:1px solid var(--stroke);color:var(--text);
         border-radius:8px;padding:10px;width:100%;}
   .gate{padding:40px 22px;padding-top:max(env(safe-area-inset-top,0px),40px);text-align:center;} .gate input{margin:14px 0;text-align:center;letter-spacing:3px;font-size:20px;}
@@ -174,8 +176,19 @@ function showGate(msg){ document.getElementById('gate-err').textContent=msg||'';
 
 async function refresh(){ const r=await api('/api/state'); render(await r.json()); }
 
+const ASSISTANT_ID='a5515700-0000-4000-8000-000000000001';
+let lastState=null;
+async function chatOscar(){
+  const live=((lastState&&lastState.sessions)||[]).find(x=>x.running && x.projectId===ASSISTANT_ID);
+  if(live){ openTerm(live.id,'Oscar'); return; }
+  await startSession(ASSISTANT_ID,'Oscar');
+}
+
 function render(s){
+  lastState=s;
   const el=document.getElementById('list'); el.innerHTML='';
+  const oscar=document.createElement('button'); oscar.id='oscar-btn'; oscar.textContent='💬  Chat with Oscar';
+  oscar.onclick=chatOscar; el.appendChild(oscar);
   const running={}; (s.sessions||[]).filter(x=>x.running).forEach(x=>{(running[x.projectId]=running[x.projectId]||[]).push(x);});
   const mk=(label,cls,fn)=>{const b=document.createElement('button');b.className=cls;b.textContent=label;b.onclick=fn;return b;};
   (s.spaces||[]).forEach(sp=>{
