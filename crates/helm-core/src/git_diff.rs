@@ -45,9 +45,98 @@ fn number_after(s: &str, marker: &str) -> Option<i32> {
     s[idx + marker.len()..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct GitOpResult {
+    pub ok: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GitCommit {
+    pub sha: String,
+    pub short_sha: String,
+    pub author: String,
+    pub date: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GitBranch {
+    pub name: String,
+    pub is_current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GitStash {
+    pub index: i32,
+    pub message: String,
+}
+
+/// Parse `git branch --format=%(HEAD)%09%(refname:short)`.
+pub fn parse_branches(output: &str) -> Vec<GitBranch> {
+    output.lines().filter_map(|line| {
+        let (head, name) = line.split_once('\t')?;
+        let name = name.trim();
+        if name.is_empty() { return None; }
+        Some(GitBranch { name: name.to_string(), is_current: head == "*" })
+    }).collect()
+}
+
+/// Parse `git log --format=%H%x1f%h%x1f%an%x1f%ad%x1f%s` (US-separated).
+pub fn parse_log(output: &str) -> Vec<GitCommit> {
+    output.lines().filter_map(|line| {
+        let f: Vec<&str> = line.split('\u{1f}').collect();
+        if f.len() != 5 { return None; }
+        Some(GitCommit {
+            sha: f[0].into(), short_sha: f[1].into(), author: f[2].into(),
+            date: f[3].into(), subject: f[4].into(),
+        })
+    }).collect()
+}
+
+/// Parse `git stash list --format=%gd%x1f%s` → "stash@{N}\u{1f}message".
+pub fn parse_stashes(output: &str) -> Vec<GitStash> {
+    output.lines().filter_map(|line| {
+        let (gd, msg) = line.split_once('\u{1f}')?;
+        let digits: String = gd.chars().skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit()).collect();
+        Some(GitStash { index: digits.parse().ok()?, message: msg.to_string() })
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_branches_marks_current() {
+        let out = "*\tmain\n \tfeature/x\n";
+        let b = parse_branches(out);
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[0].name, "main");
+        assert!(b[0].is_current);
+        assert!(!b[1].is_current);
+    }
+
+    #[test]
+    fn parses_log_fields() {
+        let out = "abc123def\u{1f}abc123\u{1f}Ada\u{1f}2026-06-29\u{1f}Add login\n";
+        let c = parse_log(out);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].sha, "abc123def");
+        assert_eq!(c[0].short_sha, "abc123");
+        assert_eq!(c[0].subject, "Add login");
+    }
+
+    #[test]
+    fn parses_stash_index() {
+        let out = "stash@{0}\u{1f}WIP on main: x\nstash@{2}\u{1f}spike\n";
+        let s = parse_stashes(out);
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].index, 0);
+        assert_eq!(s[1].index, 2);
+    }
 
     #[test]
     fn parses_branch_ahead_behind() {
