@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useHelm } from "../store";
 import { TerminalPane } from "./TerminalPane";
 import { ConversationView } from "./ConversationView";
-import { DiffView } from "./DiffView";
+import { SourceControlPanel } from "./SourceControlPanel";
 import { HistoryView } from "./HistoryView";
 import { NewSessionSheet } from "./NewSessionSheet";
 import { UsageView } from "./UsageView";
@@ -26,7 +26,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           {tabs.map((t) => (
             <button key={t} onClick={() => setTab(t)}
               className={`px-3 py-1 rounded text-sm capitalize ${tab === t ? "bg-white/10" : "opacity-60 hover:opacity-100"}`}>
-              {t}
+              {t === "diffs" ? "Source Control" : t}
             </button>
           ))}
         </div>
@@ -41,7 +41,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         {tab === "conversation" && (sessionId
           ? <ConversationView projectId={projectId} sessionId={sessionId} />
           : <Empty label="Start a session to see its conversation." />)}
-        {tab === "diffs" && <DiffView projectId={projectId} />}
+        {tab === "diffs" && <SourceControlPanel projectId={projectId} />}
         {tab === "history" && <HistoryView projectId={projectId} />}
         {tab === "usage" && <UsageView projectId={projectId} />}
       </div>
