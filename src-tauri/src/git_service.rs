@@ -58,6 +58,14 @@ pub fn diff(path: &str, runtime: &ClaudeRuntime, file: Option<&str>, staged: boo
     tracked
 }
 
+/// Unified diff (with the commit header) for a single commit, via `git show`.
+/// Mirrors the Swift engine's `commitDiff`. Routes through the WSL-aware `git()` helper.
+pub fn commit_diff(path: &str, sha: &str, runtime: &ClaudeRuntime) -> String {
+    git(&["show", "--no-color", sha], path, runtime)
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default()
+}
+
 fn run_op(args: &[&str], path: &str, runtime: &ClaudeRuntime) -> GitOpResult {
     match git(args, path, runtime) {
         Some(out) => GitOpResult {
@@ -157,6 +165,18 @@ mod tests {
         fs::write(format!("{p}/untracked.txt"), "x").unwrap();
         assert!(discard(&p, "untracked.txt", true, &rt).ok);
         assert!(!std::path::Path::new(&format!("{p}/untracked.txt")).exists());
+        fs::remove_dir_all(&p).ok();
+    }
+
+    #[test]
+    fn commit_diff_shows_commit() {
+        let p = seeded_repo();
+        let rt = ClaudeRuntime::Native;
+        let commits = log(&p, 5, &rt);
+        let sha = commits[0].sha.clone();
+        let d = commit_diff(&p, &sha, &rt);
+        assert!(d.contains("a.txt"));
+        assert!(d.contains("seed"));
         fs::remove_dir_all(&p).ok();
     }
 
