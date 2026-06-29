@@ -14,6 +14,7 @@ use serde_json::Value;
 use uuid::Uuid;
 use tauri::AppHandle;
 
+use helm_core::model::ClaudeRuntime;
 use helm_core::remote::constant_time_eq;
 use helm_core::workspace_store::WorkspaceStore;
 use crate::pty_host::PtyHost;
@@ -96,6 +97,28 @@ pub fn start(app: AppHandle, token: String, port: u16,
         .route("/api/push/subscribe", post(api_push_subscribe))
         .route("/ws/events", get(ws_events))
         .route("/internal/attention", post(api_attention))
+        .route("/api/git/status", get(api_git_status))
+        .route("/api/git/branches", get(api_git_branches))
+        .route("/api/git/log", get(api_git_log))
+        .route("/api/git/stashes", get(api_git_stashes))
+        .route("/api/git/diff", get(api_git_diff))
+        .route("/api/git/stage", post(api_git_stage))
+        .route("/api/git/unstage", post(api_git_unstage))
+        .route("/api/git/stage-all", post(api_git_stage_all))
+        .route("/api/git/unstage-all", post(api_git_unstage_all))
+        .route("/api/git/commit", post(api_git_commit))
+        .route("/api/git/fetch", post(api_git_fetch))
+        .route("/api/git/pull", post(api_git_pull))
+        .route("/api/git/push", post(api_git_push))
+        .route("/api/git/branch/create", post(api_git_branch_create))
+        .route("/api/git/branch/switch", post(api_git_branch_switch))
+        .route("/api/git/branch/delete", post(api_git_branch_delete))
+        .route("/api/git/stash/save", post(api_git_stash_save))
+        .route("/api/git/stash/pop", post(api_git_stash_pop))
+        .route("/api/git/stash/drop", post(api_git_stash_drop))
+        .route("/api/git/discard", post(api_git_discard))
+        .route("/api/git/discard-all", post(api_git_discard_all))
+        .route("/api/git/init", post(api_git_init))
         .with_state(ctx);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -311,4 +334,227 @@ pub fn random_token() -> String {
     let mut bytes = [0u8; 26];
     rand::thread_rng().fill_bytes(&mut bytes);
     helm_core::remote::token_from_bytes(&bytes)
+}
+
+// ---- Git helpers ----
+
+/// Resolve a project's (path, runtime) from its id string, then drop the store lock
+/// (so git ops never run while holding it). Returns None for unknown/invalid ids.
+fn resolve_git_path(ctx: &Ctx, id: &str) -> Option<(String, ClaudeRuntime)> {
+    let uid = Uuid::parse_str(id).ok()?;
+    let store = ctx.store.lock();
+    store.project(uid).map(|p| (p.path.clone(), p.runtime.clone()))
+}
+
+fn git_no_project() -> Response { json(serde_json::json!({ "ok": false, "stderr": "unknown project" })) }
+
+fn git_bad_arg() -> Response {
+    (StatusCode::BAD_REQUEST,
+     [("content-type", "application/json")],
+     serde_json::json!({ "ok": false, "stderr": "invalid argument" }).to_string()
+    ).into_response()
+}
+
+/// Read the `projectId` from a parsed body and resolve its (path, runtime).
+fn git_body_path(ctx: &Ctx, v: &serde_json::Value) -> Option<(String, ClaudeRuntime)> {
+    v.get("projectId").and_then(serde_json::Value::as_str).and_then(|id| resolve_git_path(ctx, id))
+}
+
+fn git_str<'a>(v: &'a serde_json::Value, key: &str) -> &'a str {
+    v.get(key).and_then(serde_json::Value::as_str).unwrap_or("")
+}
+
+// ---- Git read handlers ----
+
+async fn api_git_status(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = q.get("projectId").and_then(|id| resolve_git_path(&ctx, id)) else { return json(serde_json::json!({})); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::status(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_branches(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = q.get("projectId").and_then(|id| resolve_git_path(&ctx, id)) else { return json(serde_json::json!([])); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::branches(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_log(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = q.get("projectId").and_then(|id| resolve_git_path(&ctx, id)) else { return json(serde_json::json!([])); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::log(&path, 50, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_stashes(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = q.get("projectId").and_then(|id| resolve_git_path(&ctx, id)) else { return json(serde_json::json!([])); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::stashes(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_diff(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = q.get("projectId").and_then(|id| resolve_git_path(&ctx, id)) else { return json(serde_json::json!({ "diff": "" })); };
+    let file = q.get("file").cloned();
+    let sha = q.get("sha").cloned();
+    let staged = q.get("staged").map(|s| s == "1").unwrap_or(false);
+    if let Some(f) = &file { if !f.is_empty() && !helm_core::git_diff::is_safe_arg(f, true) { return git_bad_arg(); } }
+    if let Some(s) = &sha { if !s.is_empty() && !helm_core::git_diff::is_safe_arg(s, false) { return git_bad_arg(); } }
+    let diff = tokio::task::spawn_blocking(move || {
+        match sha.filter(|s| !s.is_empty()) {
+            Some(s) => crate::git_service::commit_diff(&path, &s, &rt),
+            None => crate::git_service::diff(&path, &rt, file.as_deref(), staged),
+        }
+    }).await.unwrap_or_default();
+    json(serde_json::json!({ "diff": diff }))
+}
+
+// ---- Git mutation handlers ----
+
+async fn api_git_stage(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let file = git_str(&v, "file").to_string();
+    if !helm_core::git_diff::is_safe_arg(&file, true) { return git_bad_arg(); }
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::stage(&path, &file, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_unstage(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let file = git_str(&v, "file").to_string();
+    if !helm_core::git_diff::is_safe_arg(&file, true) { return git_bad_arg(); }
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::unstage(&path, &file, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_stage_all(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = git_body_path(&ctx, &body_obj(&body)) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::stage_all(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_unstage_all(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = git_body_path(&ctx, &body_obj(&body)) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::unstage_all(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_commit(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let message = git_str(&v, "message").to_string();
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::commit(&path, &message, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_fetch(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = git_body_path(&ctx, &body_obj(&body)) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::fetch(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_pull(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = git_body_path(&ctx, &body_obj(&body)) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::pull(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_push(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = git_body_path(&ctx, &body_obj(&body)) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::push(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_branch_create(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let name = git_str(&v, "name").to_string();
+    if !helm_core::git_diff::is_safe_arg(&name, false) { return git_bad_arg(); }
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::create_branch(&path, &name, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_branch_switch(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let name = git_str(&v, "name").to_string();
+    if !helm_core::git_diff::is_safe_arg(&name, false) { return git_bad_arg(); }
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::switch_branch(&path, &name, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_branch_delete(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let name = git_str(&v, "name").to_string();
+    if !helm_core::git_diff::is_safe_arg(&name, false) { return git_bad_arg(); }
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::delete_branch(&path, &name, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_stash_save(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let message = v.get("message").and_then(serde_json::Value::as_str).map(str::to_string);
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::stash_save(&path, message.as_deref(), &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_stash_pop(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let index = v.get("index").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::stash_pop(&path, index, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_stash_drop(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let index = v.get("index").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::stash_drop(&path, index, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_discard(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let file = git_str(&v, "file").to_string();
+    if !helm_core::git_diff::is_safe_arg(&file, true) { return git_bad_arg(); }
+    let untracked = v.get("untracked").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::discard(&path, &file, untracked, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_discard_all(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = git_body_path(&ctx, &body_obj(&body)) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::discard_all(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_git_init(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = git_body_path(&ctx, &body_obj(&body)) else { return git_no_project(); };
+    let r = tokio::task::spawn_blocking(move || crate::git_service::init_repo(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
 }
