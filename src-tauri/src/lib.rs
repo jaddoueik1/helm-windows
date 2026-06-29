@@ -1,6 +1,7 @@
 mod state;
 mod runtime_probe;
 mod git_service;
+mod file_service;
 mod pty_host;
 mod watcher;
 mod commands;
