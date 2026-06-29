@@ -4,6 +4,7 @@ pub mod transcript_path;
 pub mod transcript;
 pub mod session;
 pub mod git_diff;
+pub mod file_models;
 pub mod workspace_store;
 pub mod usage;
 pub mod usage_report;
