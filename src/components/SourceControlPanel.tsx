@@ -33,6 +33,7 @@ export function SourceControlPanel({ projectId }: { projectId: string }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rev, setRev] = useState(0);
 
   const hasLive = !!sessionByProject[projectId];
 
@@ -42,15 +43,20 @@ export function SourceControlPanel({ projectId }: { projectId: string }) {
       api.gitLog(projectId), api.gitStashes(projectId),
     ]);
     setStatus(s); setBranches(b); setCommits(c); setStashes(st);
+    setRev((r) => r + 1);
   }, [projectId]);
 
   useEffect(() => { reload(); }, [reload]);
 
   useEffect(() => {
+    let ignore = false;
     if (!target) { setDiff(""); return; }
-    if (target.kind === "file") api.gitDiff(projectId, target.path, target.staged).then(setDiff);
-    else api.gitCommitDiff(projectId, target.sha).then(setDiff);
-  }, [target, projectId]);
+    const load = target.kind === "file"
+      ? api.gitDiff(projectId, target.path, target.staged)
+      : api.gitCommitDiff(projectId, target.sha);
+    load.then((d) => { if (!ignore) setDiff(d); });
+    return () => { ignore = true; };
+  }, [target, projectId, rev]);
 
   const run = useCallback(async (op: () => Promise<GitOpResult>): Promise<GitOpResult | null> => {
     if (busy) return null;
