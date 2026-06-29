@@ -66,6 +66,22 @@
           background:var(--accent);color:#fff;padding:12px 14px;border-radius:10px;display:none;
           box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:14px;}
   #banner b{display:block;margin-bottom:2px;}
+      #git-screen{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:26;overflow:auto;}
+      #git-screen header{position:sticky;top:0;}
+      .git-sec{margin:14px;} .git-sec h3{font-size:12px;color:var(--text2);margin:0 0 6px;text-transform:uppercase;letter-spacing:.04em;}
+      .gfile{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1px solid var(--stroke);}
+      .gfile .gp{flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+      .gcode{font:11px/1 ui-monospace,monospace;font-weight:700;width:22px;}
+      .gadd{color:var(--green);} .gdel{color:#f5726e;} .gmod{color:#e0a33e;}
+      #git-msg{width:100%;min-height:64px;font:inherit;background:var(--surface);border:1px solid var(--stroke);
+               color:var(--text);border-radius:10px;padding:10px;resize:vertical;}
+      .gwarn{color:#e0a33e;font-size:12px;margin:6px 0;}
+      #git-diff-screen{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:27;}
+      #git-diff-body{flex:1;overflow:auto;padding:10px;}
+      .dl{font:12px/1.45 ui-monospace,monospace;white-space:pre;padding:0 6px;}
+      .dl.da{color:var(--green);background:rgba(76,204,117,.10);}
+      .dl.dd{color:#f5726e;background:rgba(245,90,90,.10);}
+      .dl.dh{color:var(--accent);}
 </style></head><body>
 
 <div id="app">
@@ -106,6 +122,19 @@
     <button onclick="addHere()">＋ Add this folder as a project</button>
   </div>
 </div>
+
+    <div id="git-screen">
+      <header><button class="soft" onclick="closeGit()">‹ Back</button>
+        <span id="git-title" class="grow"></span>
+        <button class="soft" onclick="gitRefreshAll()">↻</button></header>
+      <div id="git-body"></div>
+    </div>
+
+    <div id="git-diff-screen">
+      <header><button class="soft" onclick="closeDiff()">‹ Back</button>
+        <span id="git-diff-title" class="grow"></span></header>
+      <div id="git-diff-body"></div>
+    </div>
 
 <script>
 let token = localStorage.getItem('helm_token') || '';
@@ -209,6 +238,7 @@ function render(s){
       live.forEach(se=>{ acts.appendChild(mk('Open ›','soft',()=>openTerm(se.id, p.name))); });
       acts.appendChild(mk('+ Session','',()=>startSession(p.id,p.name)));
       acts.appendChild(mk('Remove','danger tiny',()=>removeProject(p.id,p.name)));
+          acts.appendChild(mk('Source Control','soft',()=>openGit(p.id,p.name,(running[p.id]||[]).length)));
       c.appendChild(acts); el.appendChild(c);
     });
     if(!sp.projects.length){ const e=document.createElement('p'); e.className='muted'; e.style.margin='0 2px 8px';
@@ -218,6 +248,154 @@ function render(s){
 }
 
 function post(path,obj){ return api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}); }
+
+    // ---- Source Control (synced with RemoteWebApp.swift) ----
+    let gitPid=null, gitName='', gitLive=0;
+    function gb(label,cls,fn){ const b=document.createElement('button'); b.className=cls; b.textContent=label; b.onclick=fn; return b; }
+    function openGit(pid,name,live){ gitPid=pid; gitName=name||''; gitLive=live||0; document.getElementById('git-screen').style.display='flex'; gitRefreshAll(); }
+    function closeGit(){ document.getElementById('git-screen').style.display='none'; refresh(); }
+    async function gitGet(p){ const r=await api(p); return r.json(); }
+    async function gitDo(path,obj){
+      const r=await post(path, Object.assign({projectId:gitPid}, obj||{}));
+      let j={}; try{ j=await r.json(); }catch(_){}
+      if(j && j.ok===false){ alert(j.stderr||'Git command failed'); }
+      await gitRefreshAll();
+      return j;
+    }
+    function pidq(extra){ return '?projectId='+encodeURIComponent(gitPid)+(extra||''); }
+
+    async function gitRefreshAll(){
+      document.getElementById('git-title').textContent=gitName;
+      const body=document.getElementById('git-body'); body.innerHTML='Loading…';
+      let status,branches,commits,stashes;
+      try{
+        [status,branches,commits,stashes]=await Promise.all([
+          gitGet('/api/git/status'+pidq()),
+          gitGet('/api/git/branches'+pidq()),
+          gitGet('/api/git/log'+pidq()),
+          gitGet('/api/git/stashes'+pidq()),
+        ]);
+      }catch(e){ body.textContent='Could not load git status.'; return; }
+      body.innerHTML='';
+      if(!status || !status.is_repository){ body.appendChild(gitInitCard()); return; }
+      body.appendChild(gitBranchBar(status, branches||[]));
+      body.appendChild(gitChangeSection('Staged', (status.changes||[]).filter(c=>c.staged), true));
+      body.appendChild(gitChangeSection('Changes', (status.changes||[]).filter(c=>!c.staged), false));
+      body.appendChild(gitCommitBox(status));
+      body.appendChild(gitHistory(commits||[], stashes||[]));
+    }
+
+    function gitInitCard(){
+      const d=document.createElement('div'); d.className='git-sec';
+      d.innerHTML='<p class="muted">This project is not a git repository.</p>';
+      d.appendChild(gb('Initialize repository','',()=>gitDo('/api/git/init')));
+      return d;
+    }
+
+    function gitBranchBar(status, branches){
+      const d=document.createElement('div'); d.className='git-sec';
+      const row=document.createElement('div'); row.className='row';
+      const ahead=status.ahead||0, behind=status.behind||0;
+      const sel=document.createElement('select'); sel.className='soft';
+      (branches||[]).forEach(b=>{ const o=document.createElement('option'); o.value=b.name; o.textContent=b.name; o.selected=!!b.is_current; sel.appendChild(o); });
+      sel.onchange=()=>{ if(sel.value && sel.value!==(status.branch||'')) gitDo('/api/git/branch/switch',{name:sel.value}); };
+      row.appendChild(sel);
+      const ab=document.createElement('span'); ab.className='meta'; ab.textContent=(ahead||behind)?('↑'+ahead+' ↓'+behind):''; row.appendChild(ab);
+      const grow=document.createElement('span'); grow.className='grow'; row.appendChild(grow);
+      d.appendChild(row);
+      const acts=document.createElement('div'); acts.className='row'; acts.style.marginTop='8px'; acts.style.flexWrap='wrap'; acts.style.gap='6px';
+      acts.appendChild(gb('Fetch','soft tiny',()=>gitDo('/api/git/fetch')));
+      acts.appendChild(gb('Pull','soft tiny',()=>gitDo('/api/git/pull')));
+      acts.appendChild(gb('Push','soft tiny',()=>gitDo('/api/git/push')));
+      acts.appendChild(gb('Stash','soft tiny',()=>{ if((status.changes||[]).length) gitDo('/api/git/stash/save',{}); }));
+      acts.appendChild(gb('New branch','soft tiny',()=>{ const n=prompt('New branch name'); if(n&&n.trim()) gitDo('/api/git/branch/create',{name:n.trim()}); }));
+      acts.appendChild(gb('Delete branch','danger tiny',()=>{ const n=prompt('Delete which branch?'); if(n&&n.trim()&&confirm('Delete branch '+n.trim()+'?')) gitDo('/api/git/branch/delete',{name:n.trim()}); }));
+      d.appendChild(acts);
+      return d;
+    }
+
+    function gitGlyph(c){
+      const code=(c.status_code||'').trim();
+      const cls = (code==='??'||code[0]==='A')?'gadd' : (code[0]==='D')?'gdel' : 'gmod';
+      return '<span class="gcode '+cls+'">'+esc(code||'•')+'</span>';
+    }
+
+    function gitChangeSection(title, changes, staged){
+      const d=document.createElement('div'); d.className='git-sec';
+      const h=document.createElement('div'); h.className='row';
+      const t=document.createElement('h3'); t.className='grow'; t.textContent=title+' ('+changes.length+')'; h.appendChild(t);
+      if(changes.length){
+        h.appendChild(gb(staged?'Unstage all':'Stage all','soft tiny',()=>gitDo(staged?'/api/git/unstage-all':'/api/git/stage-all')));
+        if(!staged) h.appendChild(gb('Discard all','danger tiny',()=>{ if(confirm('Discard ALL tracked changes? Untracked files are kept. This cannot be undone.')) gitDo('/api/git/discard-all'); }));
+      }
+      d.appendChild(h);
+      changes.forEach(c=>{
+        const row=document.createElement('div'); row.className='gfile';
+        const g=document.createElement('span'); g.innerHTML=gitGlyph(c); row.appendChild(g.firstChild);
+        const p=document.createElement('span'); p.className='gp'; p.textContent=c.path;
+        p.onclick=()=>showFileDiff(c.path, staged); row.appendChild(p);
+        if(staged){
+          row.appendChild(gb('−','soft tiny',()=>gitDo('/api/git/unstage',{file:c.path})));
+        }else{
+          row.appendChild(gb('+','soft tiny',()=>gitDo('/api/git/stage',{file:c.path})));
+          row.appendChild(gb('↺','danger tiny',()=>{ if(confirm('Discard changes to '+c.path+'? This cannot be undone.')) gitDo('/api/git/discard',{file:c.path, untracked:(c.status_code||'').trim()==='??'}); }));
+        }
+        d.appendChild(row);
+      });
+      return d;
+    }
+
+    function gitCommitBox(status){
+      const d=document.createElement('div'); d.className='git-sec';
+      if(gitLive>0){ const w=document.createElement('div'); w.className='gwarn';
+        w.textContent='⚠ A session is live in this project — changes may be mid-edit.'; d.appendChild(w); }
+      const ta=document.createElement('textarea'); ta.id='git-msg'; ta.placeholder='Commit message'; d.appendChild(ta);
+      const row=document.createElement('div'); row.className='row'; row.style.marginTop='8px';
+      const grow=document.createElement('span'); grow.className='grow'; row.appendChild(grow);
+      const staged=(status.changes||[]).some(c=>c.staged);
+      const btn=gb('Commit','',async()=>{ const m=ta.value.trim(); if(!m) return; await gitDo('/api/git/commit',{message:m}); });
+      if(!staged){ btn.disabled=true; btn.style.opacity='.5'; }
+      row.appendChild(btn); d.appendChild(row);
+      return d;
+    }
+
+    function gitHistory(commits, stashes){
+      const d=document.createElement('div'); d.className='git-sec';
+      const h=document.createElement('h3'); h.textContent='Recent commits'; d.appendChild(h);
+      commits.slice(0,50).forEach(c=>{
+        const row=document.createElement('div'); row.className='gfile';
+        const meta=document.createElement('div'); meta.className='gp';
+        meta.innerHTML='<div>'+esc(c.subject||'')+'</div><div class="meta">'+esc((c.short_sha||'')+' · '+(c.author||'')+' · '+(c.date||''))+'</div>';
+        meta.onclick=()=>showCommitDiff(c.sha, c.subject); row.appendChild(meta);
+        d.appendChild(row);
+      });
+      if(!commits.length){ const e=document.createElement('p'); e.className='muted'; e.textContent='No commits.'; d.appendChild(e); }
+      const sh=document.createElement('h3'); sh.textContent='Stashes'; sh.style.marginTop='12px'; d.appendChild(sh);
+      stashes.forEach(s=>{
+        const row=document.createElement('div'); row.className='gfile';
+        const p=document.createElement('span'); p.className='gp'; p.textContent=s.message; row.appendChild(p);
+        row.appendChild(gb('Pop','soft tiny',()=>gitDo('/api/git/stash/pop',{index:s.index})));
+        row.appendChild(gb('Drop','danger tiny',()=>{ if(confirm('Drop this stash?')) gitDo('/api/git/stash/drop',{index:s.index}); }));
+        d.appendChild(row);
+      });
+      if(!stashes.length){ const e=document.createElement('p'); e.className='muted'; e.textContent='No stashes.'; d.appendChild(e); }
+      return d;
+    }
+
+    async function showFileDiff(file, staged){ openDiff(file, '/api/git/diff'+pidq('&file='+encodeURIComponent(file)+(staged?'&staged=1':''))); }
+    async function showCommitDiff(sha, subject){ openDiff(subject||sha, '/api/git/diff'+pidq('&sha='+encodeURIComponent(sha))); }
+    async function openDiff(title, url){
+      document.getElementById('git-diff-title').textContent=title||'Diff';
+      const body=document.getElementById('git-diff-body'); body.innerHTML='Loading…';
+      document.getElementById('git-diff-screen').style.display='flex';
+      let j={}; try{ j=await (await api(url)).json(); }catch(_){}
+      const text=(j&&j.diff)||'';
+      body.innerHTML = text ? text.split('\n').map(l=>{
+        const c = (l[0]==='+'&&l.slice(0,3)!=='+++')?'da' : (l[0]==='-'&&l.slice(0,3)!=='---')?'dd' : (l.slice(0,2)==='@@')?'dh' : '';
+        return '<div class="dl '+c+'">'+esc(l||' ')+'</div>';
+      }).join('') : '<p class="muted">No changes to show.</p>';
+    }
+    function closeDiff(){ document.getElementById('git-diff-screen').style.display='none'; }
 
 async function newSpace(){ const n=prompt('New space name'); if(!n||!n.trim()) return; await post('/api/space/new',{name:n}); refresh(); }
 async function renameSpace(id,cur){ const n=prompt('Rename space',cur); if(n===null||!n.trim()) return; await post('/api/space/rename',{id,name:n}); refresh(); }
