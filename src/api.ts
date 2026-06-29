@@ -18,6 +18,10 @@ export interface TranscriptSession {
 }
 export interface GitFileChange { path: string; status_code: string; staged: boolean; }
 export interface GitStatus { is_repository: boolean; branch?: string; ahead: number; behind: number; changes: GitFileChange[]; }
+export interface GitOpResult { ok: boolean; stdout: string; stderr: string; }
+export interface GitCommit { sha: string; short_sha: string; author: string; date: string; subject: string; }
+export interface GitBranch { name: string; is_current: boolean; }
+export interface GitStash { index: number; message: string; }
 export interface RuntimeOption { runtime: ClaudeRuntime; claude_path?: string; projects_root: string; available: boolean; }
 export interface DetectedRuntimes { native?: RuntimeOption; wsl: RuntimeOption[]; }
 
@@ -59,7 +63,29 @@ export const api = {
     invoke<TranscriptEvent[]>("read_conversation", { projectId, sessionId }),
   listHistory: (projectId: string) => invoke<TranscriptSession[]>("list_history", { projectId }),
   gitStatus: (projectId: string) => invoke<GitStatus>("git_status", { projectId }),
-  gitDiff: (projectId: string, file?: string) => invoke<string>("git_diff", { projectId, file }),
+  gitDiff: (projectId: string, file?: string, staged?: boolean) =>
+    invoke<string>("git_diff", { projectId, file, staged }),
+  gitCommitDiff: (projectId: string, sha: string) => invoke<string>("git_commit_diff", { projectId, sha }),
+  gitBranches: (projectId: string) => invoke<GitBranch[]>("git_branches", { projectId }),
+  gitLog: (projectId: string) => invoke<GitCommit[]>("git_log", { projectId }),
+  gitStashes: (projectId: string) => invoke<GitStash[]>("git_stashes", { projectId }),
+  gitStage: (projectId: string, file: string) => invoke<GitOpResult>("git_stage", { projectId, file }),
+  gitUnstage: (projectId: string, file: string) => invoke<GitOpResult>("git_unstage", { projectId, file }),
+  gitStageAll: (projectId: string) => invoke<GitOpResult>("git_stage_all", { projectId }),
+  gitUnstageAll: (projectId: string) => invoke<GitOpResult>("git_unstage_all", { projectId }),
+  gitCommit: (projectId: string, message: string) => invoke<GitOpResult>("git_commit", { projectId, message }),
+  gitFetch: (projectId: string) => invoke<GitOpResult>("git_fetch", { projectId }),
+  gitPull: (projectId: string) => invoke<GitOpResult>("git_pull", { projectId }),
+  gitPush: (projectId: string) => invoke<GitOpResult>("git_push", { projectId }),
+  gitCreateBranch: (projectId: string, name: string) => invoke<GitOpResult>("git_create_branch", { projectId, name }),
+  gitSwitchBranch: (projectId: string, name: string) => invoke<GitOpResult>("git_switch_branch", { projectId, name }),
+  gitDeleteBranch: (projectId: string, name: string) => invoke<GitOpResult>("git_delete_branch", { projectId, name }),
+  gitStashSave: (projectId: string, message?: string) => invoke<GitOpResult>("git_stash_save", { projectId, message }),
+  gitStashPop: (projectId: string, index: number) => invoke<GitOpResult>("git_stash_pop", { projectId, index }),
+  gitStashDrop: (projectId: string, index: number) => invoke<GitOpResult>("git_stash_drop", { projectId, index }),
+  gitDiscard: (projectId: string, file: string, untracked: boolean) => invoke<GitOpResult>("git_discard", { projectId, file, untracked }),
+  gitDiscardAll: (projectId: string) => invoke<GitOpResult>("git_discard_all", { projectId }),
+  gitInit: (projectId: string) => invoke<GitOpResult>("git_init", { projectId }),
   notifyExit: (title: string, body: string) => invoke("notify_session_exit", { title, body }),
   fetchUsage: (projectId: string) => invoke<UsageResult>("fetch_usage", { projectId }),
   sessionUsage: (projectId: string, sessionId: string) => invoke<UsageSummary>("session_usage", { projectId, sessionId }),
