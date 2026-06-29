@@ -369,6 +369,9 @@ fn git_str<'a>(v: &'a serde_json::Value, key: &str) -> &'a str {
 async fn api_git_status(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     if !header_ok(&ctx, &headers) { return unauth(); }
     let Some((path, rt)) = q.get("projectId").and_then(|id| resolve_git_path(&ctx, id)) else { return json(serde_json::json!({})); };
+    // A `JoinError` (blocking task panic) deliberately degrades to `Default` (here
+    // `GitStatus::default()` → `is_repository:false`); the PWA then shows the init card.
+    // The same `.unwrap_or_default()` fallback pattern applies to every git handler below.
     let r = tokio::task::spawn_blocking(move || crate::git_service::status(&path, &rt)).await.unwrap_or_default();
     json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
 }
@@ -401,7 +404,13 @@ async fn api_git_diff(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): 
     let sha = q.get("sha").cloned();
     let staged = q.get("staged").map(|s| s == "1").unwrap_or(false);
     if let Some(f) = &file { if !f.is_empty() && !helm_core::git_diff::is_safe_arg(f, true) { return git_bad_arg(); } }
-    if let Some(s) = &sha { if !s.is_empty() && !helm_core::git_diff::is_safe_arg(s, false) { return git_bad_arg(); } }
+    // Defense-in-depth: the UI only ever sends a hex sha, so reject anything else
+    // (e.g. `HEAD:foo` rev-parse forms) even though `is_safe_arg` would allow it.
+    if let Some(s) = &sha {
+        if !s.is_empty() && (!helm_core::git_diff::is_safe_arg(s, false) || !s.chars().all(|c| c.is_ascii_hexdigit())) {
+            return git_bad_arg();
+        }
+    }
     let diff = tokio::task::spawn_blocking(move || {
         match sha.filter(|s| !s.is_empty()) {
             Some(s) => crate::git_service::commit_diff(&path, &s, &rt),
