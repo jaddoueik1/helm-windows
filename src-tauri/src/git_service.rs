@@ -88,23 +88,23 @@ pub fn stash_save(path: &str, message: Option<&str>, rt: &ClaudeRuntime) -> GitO
 pub fn stash_pop(path: &str, index: i32, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["stash", "pop", &format!("stash@{{{index}}}")], path, rt) }
 pub fn stash_drop(path: &str, index: i32, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["stash", "drop", &format!("stash@{{{index}}}")], path, rt) }
 pub fn discard(path: &str, file: &str, untracked: bool, rt: &ClaudeRuntime) -> GitOpResult {
-    if untracked {
-        return match std::fs::remove_file(format!("{path}/{file}")) {
-            Ok(_) => GitOpResult { ok: true, ..Default::default() },
-            Err(e) => GitOpResult { ok: false, stderr: e.to_string(), ..Default::default() },
-        };
-    }
+    // Untracked files are removed via `git clean` (NOT std::fs) so the op routes
+    // through the runtime-aware git() helper and works for WSL-resident repos.
+    if untracked { return run_op(&["clean", "-f", "--", file], path, rt); }
     run_op(&["restore", "--staged", "--worktree", "--", file], path, rt)
 }
 pub fn discard_all(path: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["reset", "--hard", "HEAD"], path, rt) }
 pub fn init_repo(path: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["init"], path, rt) }
+/// Returns an empty Vec on error or empty result.
 pub fn branches(path: &str, rt: &ClaudeRuntime) -> Vec<GitBranch> {
     parse_branches(&run_op(&["branch", "--format=%(HEAD)%09%(refname:short)"], path, rt).stdout)
 }
+/// Returns an empty Vec on error or empty result.
 pub fn log(path: &str, limit: i32, rt: &ClaudeRuntime) -> Vec<GitCommit> {
     parse_log(&run_op(&["log", "-n", &limit.to_string(), "--date=short",
                         "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s"], path, rt).stdout)
 }
+/// Returns an empty Vec on error or empty result.
 pub fn stashes(path: &str, rt: &ClaudeRuntime) -> Vec<GitStash> {
     parse_stashes(&run_op(&["stash", "list", "--format=%gd%x1f%s"], path, rt).stdout)
 }
@@ -137,6 +137,29 @@ mod tests {
         assert!(create_branch(&p, "feature/x", &rt).ok);
         let names: Vec<String> = branches(&p, &rt).into_iter().map(|b| b.name).collect();
         assert!(names.iter().any(|n| n == "feature/x"));
+        fs::remove_dir_all(&p).ok();
+    }
+
+    #[test]
+    fn discard_restores_tracked_file() {
+        let p = seeded_repo();
+        let rt = ClaudeRuntime::Native;
+        fs::write(format!("{p}/a.txt"), "changed").unwrap();
+        assert!(discard(&p, "a.txt", false, &rt).ok);
+        assert_eq!(fs::read_to_string(format!("{p}/a.txt")).unwrap(), "seed");
+        fs::remove_dir_all(&p).ok();
+    }
+
+    #[test]
+    fn stash_save_and_pop_round_trip() {
+        let p = seeded_repo();
+        let rt = ClaudeRuntime::Native;
+        fs::write(format!("{p}/a.txt"), "changed").unwrap();
+        assert!(stash_save(&p, Some("wip"), &rt).ok);
+        assert!(status(&p, &rt).changes.is_empty());
+        assert_eq!(stashes(&p, &rt).len(), 1);
+        assert!(stash_pop(&p, 0, &rt).ok);
+        assert_eq!(fs::read_to_string(format!("{p}/a.txt")).unwrap(), "changed");
         fs::remove_dir_all(&p).ok();
     }
 }
