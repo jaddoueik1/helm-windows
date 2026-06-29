@@ -105,9 +105,41 @@ pub fn parse_stashes(output: &str) -> Vec<GitStash> {
     }).collect()
 }
 
+/// Argument validation guarding against argv flag-smuggling into git — the Rust
+/// mirror of the Swift `GitArg.isSafe` (Plan 3). Rejects empty values, a leading
+/// `-` (would be parsed as a git flag), and — for paths — absolute paths (unix or
+/// Windows) and parent-directory traversal on either separator.
+pub fn is_safe_arg(value: &str, is_path: bool) -> bool {
+    if value.is_empty() || value.starts_with('-') {
+        return false;
+    }
+    if is_path {
+        if value.starts_with('/') || value.starts_with('\\') || value.contains(':') {
+            return false;
+        }
+        if value.split(|c| c == '/' || c == '\\').any(|seg| seg == "..") {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_safe_arg_rejects_flag_smuggling() {
+        assert!(is_safe_arg("main", false));
+        assert!(is_safe_arg("feature/x", false));
+        assert!(!is_safe_arg("-D", false));
+        assert!(!is_safe_arg("", false));
+        assert!(is_safe_arg("a/b.txt", true));
+        assert!(!is_safe_arg("/etc/passwd", true));
+        assert!(!is_safe_arg("a/../b", true));
+        assert!(!is_safe_arg("C:\\secret", true));
+        assert!(!is_safe_arg("..\\x", true));
+    }
 
     #[test]
     fn parses_branches_marks_current() {
