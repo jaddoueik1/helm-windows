@@ -1,5 +1,5 @@
 use std::process::Command;
-use helm_core::git_diff::{parse_status, GitStatus};
+use helm_core::git_diff::{parse_status, GitStatus, parse_branches, parse_log, parse_stashes, GitBranch, GitCommit, GitOpResult, GitStash};
 use helm_core::model::ClaudeRuntime;
 use helm_core::path_map::windows_to_wsl;
 
@@ -56,4 +56,87 @@ pub fn diff(path: &str, runtime: &ClaudeRuntime, file: Option<&str>, staged: boo
         }
     }
     tracked
+}
+
+fn run_op(args: &[&str], path: &str, runtime: &ClaudeRuntime) -> GitOpResult {
+    match git(args, path, runtime) {
+        Some(out) => GitOpResult {
+            ok: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+        },
+        None => GitOpResult { ok: false, stdout: String::new(), stderr: "failed to run git".into() },
+    }
+}
+
+pub fn stage(path: &str, file: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["add", "--", file], path, rt) }
+pub fn unstage(path: &str, file: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["restore", "--staged", "--", file], path, rt) }
+pub fn stage_all(path: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["add", "-A"], path, rt) }
+pub fn unstage_all(path: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["reset", "-q"], path, rt) }
+pub fn commit(path: &str, message: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["commit", "-m", message], path, rt) }
+pub fn fetch(path: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["fetch"], path, rt) }
+pub fn pull(path: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["pull"], path, rt) }
+pub fn push(path: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["push"], path, rt) }
+pub fn create_branch(path: &str, name: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["switch", "-c", name], path, rt) }
+pub fn switch_branch(path: &str, name: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["switch", name], path, rt) }
+pub fn delete_branch(path: &str, name: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["branch", "-d", name], path, rt) }
+pub fn stash_save(path: &str, message: Option<&str>, rt: &ClaudeRuntime) -> GitOpResult {
+    let mut args = vec!["stash", "push"];
+    if let Some(m) = message { if !m.is_empty() { args.push("-m"); args.push(m); } }
+    run_op(&args, path, rt)
+}
+pub fn stash_pop(path: &str, index: i32, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["stash", "pop", &format!("stash@{{{index}}}")], path, rt) }
+pub fn stash_drop(path: &str, index: i32, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["stash", "drop", &format!("stash@{{{index}}}")], path, rt) }
+pub fn discard(path: &str, file: &str, untracked: bool, rt: &ClaudeRuntime) -> GitOpResult {
+    if untracked {
+        return match std::fs::remove_file(format!("{path}/{file}")) {
+            Ok(_) => GitOpResult { ok: true, ..Default::default() },
+            Err(e) => GitOpResult { ok: false, stderr: e.to_string(), ..Default::default() },
+        };
+    }
+    run_op(&["restore", "--staged", "--worktree", "--", file], path, rt)
+}
+pub fn discard_all(path: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["reset", "--hard", "HEAD"], path, rt) }
+pub fn init_repo(path: &str, rt: &ClaudeRuntime) -> GitOpResult { run_op(&["init"], path, rt) }
+pub fn branches(path: &str, rt: &ClaudeRuntime) -> Vec<GitBranch> {
+    parse_branches(&run_op(&["branch", "--format=%(HEAD)%09%(refname:short)"], path, rt).stdout)
+}
+pub fn log(path: &str, limit: i32, rt: &ClaudeRuntime) -> Vec<GitCommit> {
+    parse_log(&run_op(&["log", "-n", &limit.to_string(), "--date=short",
+                        "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s"], path, rt).stdout)
+}
+pub fn stashes(path: &str, rt: &ClaudeRuntime) -> Vec<GitStash> {
+    parse_stashes(&run_op(&["stash", "list", "--format=%gd%x1f%s"], path, rt).stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::process::Command;
+
+    /// Create a throwaway repo with one committed file "a.txt" = "seed".
+    fn seeded_repo() -> String {
+        let dir = std::env::temp_dir().join(format!("helm-git-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.to_string_lossy().to_string();
+        let g = |args: &[&str]| { Command::new("git").arg("-C").arg(&p).args(args).output().unwrap(); };
+        g(&["init"]); g(&["config", "user.email", "t@t.dev"]); g(&["config", "user.name", "Test"]);
+        fs::write(dir.join("a.txt"), "seed").unwrap();
+        g(&["add", "-A"]); g(&["commit", "-m", "seed"]);
+        p
+    }
+
+    #[test]
+    fn stage_commit_and_branches() {
+        let p = seeded_repo();
+        let rt = ClaudeRuntime::Native;
+        fs::write(format!("{p}/b.txt"), "x").unwrap();
+        assert!(stage_all(&p, &rt).ok);
+        assert!(commit(&p, "add b", &rt).ok);
+        assert!(create_branch(&p, "feature/x", &rt).ok);
+        let names: Vec<String> = branches(&p, &rt).into_iter().map(|b| b.name).collect();
+        assert!(names.iter().any(|n| n == "feature/x"));
+        fs::remove_dir_all(&p).ok();
+    }
 }
