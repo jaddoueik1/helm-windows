@@ -151,6 +151,16 @@ mod tests {
     }
 
     #[test]
+    fn discard_removes_untracked_file() {
+        let p = seeded_repo();
+        let rt = ClaudeRuntime::Native;
+        fs::write(format!("{p}/untracked.txt"), "x").unwrap();
+        assert!(discard(&p, "untracked.txt", true, &rt).ok);
+        assert!(!std::path::Path::new(&format!("{p}/untracked.txt")).exists());
+        fs::remove_dir_all(&p).ok();
+    }
+
+    #[test]
     fn stash_save_and_pop_round_trip() {
         let p = seeded_repo();
         let rt = ClaudeRuntime::Native;
