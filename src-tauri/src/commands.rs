@@ -7,7 +7,7 @@ use helm_core::model::{ClaudeRuntime, Project, Space};
 use helm_core::session::{build_new_session_args, build_resume_args, PermissionMode};
 use helm_core::transcript::{parse_events, summarize, TranscriptEvent, TranscriptSession};
 use helm_core::transcript_path::{encoding_path, transcript_dir};
-use helm_core::git_diff::GitStatus;
+use helm_core::git_diff::{GitStatus, GitBranch, GitCommit, GitStash, GitOpResult};
 
 use crate::pty_host::PtyHost;
 use crate::watcher::TranscriptWatcher;
@@ -354,7 +354,137 @@ pub fn git_status(state: State<AppState>, project_id: Uuid) -> GitStatus {
 }
 
 #[tauri::command]
-pub fn git_diff(state: State<AppState>, project_id: Uuid, file: Option<String>) -> String {
+pub fn git_diff(state: State<AppState>, project_id: Uuid, file: Option<String>, staged: Option<bool>) -> String {
     let Some(project) = resolve_project(&state, project_id) else { return String::new(); };
-    crate::git_service::diff(&project.path, &project.runtime, file.as_deref(), false)
+    crate::git_service::diff(&project.path, &project.runtime, file.as_deref(), staged.unwrap_or(false))
+}
+
+fn no_project() -> GitOpResult {
+    GitOpResult { ok: false, stdout: String::new(), stderr: "project not found".into() }
+}
+
+#[tauri::command]
+pub fn git_commit_diff(state: State<AppState>, project_id: Uuid, sha: String) -> String {
+    let Some(p) = resolve_project(&state, project_id) else { return String::new(); };
+    crate::git_service::commit_diff(&p.path, &sha, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_branches(state: State<AppState>, project_id: Uuid) -> Vec<GitBranch> {
+    let Some(p) = resolve_project(&state, project_id) else { return vec![]; };
+    crate::git_service::branches(&p.path, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_log(state: State<AppState>, project_id: Uuid) -> Vec<GitCommit> {
+    let Some(p) = resolve_project(&state, project_id) else { return vec![]; };
+    crate::git_service::log(&p.path, 50, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_stashes(state: State<AppState>, project_id: Uuid) -> Vec<GitStash> {
+    let Some(p) = resolve_project(&state, project_id) else { return vec![]; };
+    crate::git_service::stashes(&p.path, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_stage(state: State<AppState>, project_id: Uuid, file: String) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::stage(&p.path, &file, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_unstage(state: State<AppState>, project_id: Uuid, file: String) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::unstage(&p.path, &file, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_stage_all(state: State<AppState>, project_id: Uuid) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::stage_all(&p.path, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_unstage_all(state: State<AppState>, project_id: Uuid) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::unstage_all(&p.path, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_commit(state: State<AppState>, project_id: Uuid, message: String) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::commit(&p.path, &message, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_fetch(state: State<AppState>, project_id: Uuid) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::fetch(&p.path, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_pull(state: State<AppState>, project_id: Uuid) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::pull(&p.path, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_push(state: State<AppState>, project_id: Uuid) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::push(&p.path, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_create_branch(state: State<AppState>, project_id: Uuid, name: String) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::create_branch(&p.path, &name, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_switch_branch(state: State<AppState>, project_id: Uuid, name: String) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::switch_branch(&p.path, &name, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_delete_branch(state: State<AppState>, project_id: Uuid, name: String) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::delete_branch(&p.path, &name, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_stash_save(state: State<AppState>, project_id: Uuid, message: Option<String>) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::stash_save(&p.path, message.as_deref(), &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_stash_pop(state: State<AppState>, project_id: Uuid, index: i32) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::stash_pop(&p.path, index, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_stash_drop(state: State<AppState>, project_id: Uuid, index: i32) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::stash_drop(&p.path, index, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_discard(state: State<AppState>, project_id: Uuid, file: String, untracked: bool) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::discard(&p.path, &file, untracked, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_discard_all(state: State<AppState>, project_id: Uuid) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::discard_all(&p.path, &p.runtime)
+}
+
+#[tauri::command]
+pub fn git_init(state: State<AppState>, project_id: Uuid) -> GitOpResult {
+    let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
+    crate::git_service::init_repo(&p.path, &p.runtime)
 }
