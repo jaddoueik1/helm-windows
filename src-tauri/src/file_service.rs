@@ -9,6 +9,8 @@ pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// drive letters, and any `..` traversal. Returns the joined path in the root's own
 /// separator style, or None if `rel` would escape.
 pub fn resolve_in_root(root: &str, rel: &str) -> Option<String> {
+    // Deliberately over-broad: rejecting any ':' blocks Windows drive letters and NTFS
+    // alternate data streams, at the cost of legit Unix filenames that contain ':'.
     if rel.contains(':') {
         return None; // Windows drive / ADS
     }
@@ -59,6 +61,18 @@ fn wsl_run(distro: &str, args: &[&str], stdin: Option<&[u8]>) -> Option<std::pro
     child.wait_with_output().ok()
 }
 
+/// Symlink-escape guard for WSL-resident paths: resolve `joined` and `root` via the distro's
+/// `realpath -m` (handles not-yet-existing targets) and confirm `joined` stays inside `root`.
+fn wsl_contained(distro: &str, root: &str, joined: &str) -> bool {
+    let canon = |p: &str| {
+        wsl_run(distro, &["realpath", "-m", "--", p], None)
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let (Some(root_c), Some(join_c)) = (canon(root), canon(joined)) else { return false; };
+    join_c == root_c || join_c.starts_with(&format!("{}/", root_c))
+}
+
 fn op_err(msg: &str) -> FileOpResult {
     FileOpResult { ok: false, mtime: 0, stderr: msg.to_string() }
 }
@@ -83,6 +97,7 @@ pub fn list_dir(root: &str, rel: &str, rt: &ClaudeRuntime) -> Vec<FileEntry> {
     let mk_path = |name: &str| if rel_prefix.is_empty() { name.to_string() } else { format!("{}/{}", rel_prefix, name) };
     let mut out: Vec<FileEntry> = Vec::new();
     if let Some(distro) = wsl_distro(&joined, rt) {
+        if !wsl_contained(distro, root, &joined) { return vec![]; }
         // `ls -1Ap` lists names (hidden too), dirs get a trailing '/'.
         let Some(o) = wsl_run(distro, &["ls", "-1Ap", "--", &joined], None) else { return vec![]; };
         for line in String::from_utf8_lossy(&o.stdout).lines() {
@@ -107,6 +122,7 @@ pub fn list_dir(root: &str, rel: &str, rt: &ClaudeRuntime) -> Vec<FileEntry> {
 pub fn read_file(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileReadResult {
     let Some(joined) = resolve_in_root(root, rel) else { return read_err("path escapes project root"); };
     let (bytes, mtime) = if let Some(distro) = wsl_distro(&joined, rt) {
+        if !wsl_contained(distro, root, &joined) { return read_err("path escapes project root"); }
         let size = wsl_run(distro, &["stat", "-c", "%s", "--", &joined], None)
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().unwrap_or(0))
             .unwrap_or(0);
@@ -140,6 +156,10 @@ pub fn read_file(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileReadResult {
 pub fn write_file(root: &str, rel: &str, content: &str, rt: &ClaudeRuntime) -> FileOpResult {
     let Some(joined) = resolve_in_root(root, rel) else { return op_err("path escapes project root"); };
     if let Some(distro) = wsl_distro(&joined, rt) {
+        if !wsl_contained(distro, root, &joined) { return op_err("path escapes project root"); }
+        if let Some(parent) = std::path::Path::new(&joined).parent().map(|p| p.to_string_lossy().to_string()) {
+            wsl_run(distro, &["mkdir", "-p", "--", &parent], None);
+        }
         match wsl_run(distro, &["tee", "--", &joined], Some(content.as_bytes())) {
             Some(o) if o.status.success() => {
                 let mt = wsl_run(distro, &["stat", "-c", "%Y", "--", &joined], None)
@@ -163,7 +183,15 @@ pub fn write_file(root: &str, rel: &str, content: &str, rt: &ClaudeRuntime) -> F
 pub fn create(root: &str, rel: &str, kind: &str, rt: &ClaudeRuntime) -> FileOpResult {
     let Some(joined) = resolve_in_root(root, rel) else { return op_err("path escapes project root"); };
     if let Some(distro) = wsl_distro(&joined, rt) {
-        let args: Vec<&str> = if kind == "dir" { vec!["mkdir", "-p", "--", &joined] } else { vec!["touch", "--", &joined] };
+        if !wsl_contained(distro, root, &joined) { return op_err("path escapes project root"); }
+        let args: Vec<&str> = if kind == "dir" {
+            vec!["mkdir", "-p", "--", &joined]
+        } else {
+            if let Some(parent) = std::path::Path::new(&joined).parent().map(|p| p.to_string_lossy().to_string()) {
+                wsl_run(distro, &["mkdir", "-p", "--", &parent], None);
+            }
+            vec!["touch", "--", &joined]
+        };
         return match wsl_run(distro, &args, None) {
             Some(o) if o.status.success() => FileOpResult { ok: true, mtime: 0, stderr: String::new() },
             Some(o) => op_err(&String::from_utf8_lossy(&o.stderr)),
@@ -188,6 +216,7 @@ pub fn rename(root: &str, from_rel: &str, to_rel: &str, rt: &ClaudeRuntime) -> F
         return op_err("path escapes project root");
     };
     if let Some(distro) = wsl_distro(&from, rt) {
+        if !wsl_contained(distro, root, &from) || !wsl_contained(distro, root, &to) { return op_err("path escapes project root"); }
         return match wsl_run(distro, &["mv", "--", &from, &to], None) {
             Some(o) if o.status.success() => FileOpResult { ok: true, mtime: 0, stderr: String::new() },
             Some(o) => op_err(&String::from_utf8_lossy(&o.stderr)),
@@ -206,6 +235,7 @@ pub fn delete(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileOpResult {
     // Never allow deleting the project root itself.
     if resolve_in_root(root, rel) == resolve_in_root(root, "") { return op_err("refusing to delete project root"); }
     if let Some(distro) = wsl_distro(&joined, rt) {
+        if !wsl_contained(distro, root, &joined) { return op_err("path escapes project root"); }
         return match wsl_run(distro, &["rm", "-rf", "--", &joined], None) {
             Some(o) if o.status.success() => FileOpResult { ok: true, mtime: 0, stderr: String::new() },
             Some(o) => op_err(&String::from_utf8_lossy(&o.stderr)),
