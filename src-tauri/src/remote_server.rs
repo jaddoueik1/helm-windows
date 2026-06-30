@@ -66,6 +66,55 @@ fn asset(body: &'static str, ct: &'static str) -> Response {
     ([("content-type", ct), ("cache-control", "no-store")], body).into_response()
 }
 
+/// Validate a Monaco-relative path before it is joined onto the cache dir AND the CDN URL.
+fn monaco_rel_ok(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.starts_with('/')
+        && !rel.contains('\\')
+        && !rel.contains(':')
+        && rel.split('/').all(|s| {
+            !s.is_empty() && s != ".." && s != "."
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+        })
+}
+
+fn monaco_ct(rel: &str) -> &'static str {
+    if rel.ends_with(".js") { "application/javascript" }
+    else if rel.ends_with(".css") { "text/css" }
+    else if rel.ends_with(".ttf") { "font/ttf" }
+    else if rel.ends_with(".json") { "application/json" }
+    else if rel.ends_with(".svg") { "image/svg+xml" }
+    else { "application/octet-stream" }
+}
+
+/// Return the cached Monaco file bytes, downloading once from jsdelivr and caching to disk.
+fn monaco_fetch(rel: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let base = dirs::config_dir().unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("Helm").join("vendor").join("monaco");
+    let path = base.join(rel);
+    if let Ok(b) = std::fs::read(&path) { if !b.is_empty() { return Some(b); } }
+    let url = format!("https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs/{}", rel);
+    let resp = ureq::get(&url).call().ok()?;
+    let mut bytes = Vec::new();
+    resp.into_reader().read_to_end(&mut bytes).ok()?;
+    if bytes.is_empty() { return None; }
+    if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
+    let _ = std::fs::write(&path, &bytes);
+    Some(bytes)
+}
+
+async fn vs_asset(Path(path): Path<String>) -> Response {
+    let rel = path.trim_start_matches('/').to_string();
+    if !monaco_rel_ok(&rel) { return (StatusCode::NOT_FOUND, "not found").into_response(); }
+    let ct = monaco_ct(&rel);
+    let fetched = tokio::task::spawn_blocking(move || monaco_fetch(&rel)).await.ok().flatten();
+    match fetched {
+        Some(bytes) => ([("content-type", ct), ("cache-control", "public, max-age=31536000")], bytes).into_response(),
+        None => (StatusCode::BAD_GATEWAY, "monaco fetch failed").into_response(),
+    }
+}
+
 /// Start the server on a background tokio runtime. Returns a handle.
 pub fn start(app: AppHandle, token: String, port: u16,
              store: Arc<Mutex<WorkspaceStore>>,
@@ -127,6 +176,7 @@ pub fn start(app: AppHandle, token: String, port: u16,
         .route("/api/file/create", post(api_file_create))
         .route("/api/file/rename", post(api_file_rename))
         .route("/api/file/delete", post(api_file_delete))
+        .route("/vs/*path", get(vs_asset))
         .with_state(ctx);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
