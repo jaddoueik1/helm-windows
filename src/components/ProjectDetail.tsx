@@ -51,7 +51,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         {tab === "diffs" && <SourceControlPanel projectId={projectId} />}
         {tab === "history" && <HistoryView projectId={projectId} />}
         {tab === "usage" && <UsageView projectId={projectId} />}
-        {editorOpened && (
+        {(editorOpened || tab === "editor") && (
           <iframe
             title="editor"
             src={`${editorOrigin()}/editor?projectId=${encodeURIComponent(projectId)}`}
