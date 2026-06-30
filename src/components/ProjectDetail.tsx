@@ -7,7 +7,11 @@ import { HistoryView } from "./HistoryView";
 import { NewSessionSheet } from "./NewSessionSheet";
 import { UsageView } from "./UsageView";
 
-type Tab = "terminal" | "conversation" | "diffs" | "history" | "usage";
+type Tab = "terminal" | "conversation" | "diffs" | "history" | "usage" | "editor";
+
+function editorOrigin(): string {
+  return navigator.userAgent.includes("Windows") ? "http://helmeditor.localhost" : "helmeditor://localhost";
+}
 
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const { project, sessionByProject } = useHelm();
@@ -17,7 +21,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const sessionId = sessionByProject[projectId];
   if (!p) return null;
 
-  const tabs: Tab[] = ["terminal", "conversation", "diffs", "history", "usage"];
+  const tabs: Tab[] = ["terminal", "conversation", "diffs", "history", "usage", "editor"];
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 px-4 py-2 border-b border-white/10">
@@ -44,6 +48,13 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         {tab === "diffs" && <SourceControlPanel projectId={projectId} />}
         {tab === "history" && <HistoryView projectId={projectId} />}
         {tab === "usage" && <UsageView projectId={projectId} />}
+        {tab === "editor" && (
+          <iframe
+            title="editor"
+            src={`${editorOrigin()}/editor?projectId=${encodeURIComponent(projectId)}`}
+            style={{ flex: 1, width: "100%", height: "100%", border: "none" }}
+          />
+        )}
       </div>
       {showNew && <NewSessionSheet projectId={projectId} onStarted={() => setTab("terminal")} onClose={() => setShowNew(false)} />}
     </div>
