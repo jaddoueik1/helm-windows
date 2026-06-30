@@ -1,29 +1,154 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Helm Editor</title>
 <style>
-  body{font:14px system-ui;margin:0;background:#14121a;color:#e8e6ef;display:flex;height:100vh}
-  #tree{width:280px;overflow:auto;border-right:1px solid #2a2733;padding:8px}
-  #tree div{padding:4px 6px;cursor:pointer;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #tree div:hover{background:#ffffff14}
-  pre{flex:1;margin:0;overflow:auto;padding:12px;white-space:pre-wrap}
+  :root{ --bg:#14121a; --panel:#1b1922; --stroke:#2a2733; --text:#e8e6ef; --muted:#9a96a8; --accent:#a78bfa; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{font:13px system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--text);display:flex;height:100vh;overflow:hidden}
+  #side{width:260px;min-width:160px;background:var(--panel);border-right:1px solid var(--stroke);display:flex;flex-direction:column}
+  #side-head{display:flex;align-items:center;gap:4px;padding:8px;border-bottom:1px solid var(--stroke)}
+  #proj{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #side-head button,.mini{background:transparent;border:0;color:var(--muted);cursor:pointer;font-size:13px;padding:2px 4px;border-radius:4px}
+  #side-head button:hover,.mini:hover{background:#ffffff14;color:var(--text)}
+  #tree{flex:1;overflow:auto;padding:4px 0}
+  .row{display:flex;align-items:center;gap:4px;padding:3px 8px;cursor:pointer;white-space:nowrap}
+  .row:hover{background:#ffffff10}
+  .row .lbl{flex:1;overflow:hidden;text-overflow:ellipsis}
+  .row .mini{visibility:hidden}
+  .row:hover .mini{visibility:visible}
+  #main{flex:1;display:flex;flex-direction:column;min-width:0}
+  #warn{color:#e0a33e;font-size:12px;padding:0 10px;line-height:0;overflow:hidden;transition:line-height .1s}
+  #warn.show{line-height:28px;border-bottom:1px solid var(--stroke)}
+  #tabs{display:flex;overflow-x:auto;background:var(--panel);border-bottom:1px solid var(--stroke);min-height:34px}
+  .tab{display:flex;align-items:center;gap:6px;padding:6px 10px;border-right:1px solid var(--stroke);cursor:pointer;color:var(--muted);white-space:nowrap}
+  .tab.active{color:var(--text);background:var(--bg)}
+  .tab .x{opacity:.6;font-size:14px}
+  .tab .x:hover{opacity:1;color:#f5726e}
+  #editor{flex:1;min-height:0}
+  @media(max-width:640px){ #side{width:180px} }
 </style></head>
-<body><div id="tree">Loading…</div><pre id="view">Select a file. (Placeholder — Monaco editor lands in Plan 3.)</pre>
+<body>
+  <div id="side">
+    <div id="side-head">
+      <span id="proj">Files</span>
+      <button id="b-newfile" title="New file">＋</button>
+      <button id="b-newdir" title="New folder">＋📁</button>
+      <button id="b-refresh" title="Refresh">↻</button>
+    </div>
+    <div id="tree">Loading…</div>
+  </div>
+  <div id="main">
+    <div id="warn"></div>
+    <div id="tabs"></div>
+    <div id="editor"></div>
+  </div>
+<script src="/vs/loader.js"></script>
 <script>
   let token=(location.hash.length>1)?decodeURIComponent(location.hash.slice(1)).trim():(localStorage.getItem('helm_token')||'');
   if(token) localStorage.setItem('helm_token',token);
   const pid=new URLSearchParams(location.search).get('projectId')||'';
-  function api(p,opts){opts=opts||{};opts.headers=Object.assign({'x-helm-token':token,'ngrok-skip-browser-warning':'true'},opts.headers||{});return fetch(p,opts);}
-  async function loadTree(rel){
-    const r=await api('/api/file/tree?projectId='+encodeURIComponent(pid)+'&path='+encodeURIComponent(rel||''));
-    const entries=await r.json(); const t=document.getElementById('tree'); t.innerHTML='';
-    if(rel){ const up=document.createElement('div'); up.textContent='⬆ ..'; up.onclick=()=>loadTree(rel.split('/').slice(0,-1).join('/')); t.appendChild(up); }
-    (entries||[]).forEach(e=>{ const d=document.createElement('div'); d.textContent=(e.is_dir?'📁 ':'📄 ')+e.name;
-      d.onclick=()=>{ e.is_dir?loadTree(e.path):openFile(e.path); }; t.appendChild(d); });
+  let editor=null, tabs=[], active=-1, liveSession=false;
+
+  const LANGS={js:'javascript',jsx:'javascript',mjs:'javascript',cjs:'javascript',ts:'typescript',tsx:'typescript',
+    json:'json',html:'html',htm:'html',css:'css',scss:'scss',less:'less',md:'markdown',markdown:'markdown',
+    py:'python',rs:'rust',go:'go',java:'java',kt:'kotlin',kts:'kotlin',swift:'swift',c:'c',h:'c',m:'objective-c',
+    cpp:'cpp',cc:'cpp',cxx:'cpp',hpp:'cpp',cs:'csharp',rb:'ruby',php:'php',sh:'shell',bash:'shell',zsh:'shell',
+    yml:'yaml',yaml:'yaml',toml:'ini',ini:'ini',cfg:'ini',xml:'xml',sql:'sql',dockerfile:'dockerfile',
+    vue:'html',svelte:'html',lua:'lua',r:'r',dart:'dart',scala:'scala',pl:'perl'};
+  function langOf(path){ const i=path.lastIndexOf('.'); const e=(i>=0?path.slice(i+1):path).toLowerCase(); return LANGS[e]||'plaintext'; }
+  function baseName(p){ const i=p.lastIndexOf('/'); return i>=0?p.slice(i+1):p; }
+  function parentOf(p){ const i=p.lastIndexOf('/'); return i>=0?p.slice(0,i):''; }
+
+  function api(p,opts){ opts=opts||{}; opts.headers=Object.assign({'x-helm-token':token,'ngrok-skip-browser-warning':'true'},opts.headers||{}); return fetch(p,opts); }
+  async function treeList(rel){ const r=await api('/api/file/tree?projectId='+encodeURIComponent(pid)+'&path='+encodeURIComponent(rel||'')); let j=[]; try{ j=await r.json(); }catch(_){} return Array.isArray(j)?j:[]; }
+  async function readFile(path){ const r=await api('/api/file/read?projectId='+encodeURIComponent(pid)+'&path='+encodeURIComponent(path)); return await r.json(); }
+  async function fileOp(url,body,quiet){ const r=await api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({projectId:pid},body))}); let j={}; try{ j=await r.json(); }catch(_){} if(!quiet){ if(j&&j.ok===false) alert(j.stderr||'Operation failed'); await refreshTree(); } return j; }
+  function mkMini(txt,fn){ const b=document.createElement('button'); b.className='mini'; b.textContent=txt; b.onclick=function(e){ e.stopPropagation(); fn(); }; return b; }
+
+  async function renderDir(rel, depth, container){
+    const entries=await treeList(rel); container.innerHTML='';
+    entries.forEach(function(e){
+      const row=document.createElement('div'); row.className='row'; row.style.paddingLeft=(8+depth*14)+'px';
+      const lbl=document.createElement('span'); lbl.className='lbl'; lbl.textContent=(e.is_dir?'▸ ':'   ')+e.name; row.appendChild(lbl);
+      row.appendChild(mkMini('✎',function(){ renameEntry(e); }));
+      row.appendChild(mkMini('🗑',function(){ deleteEntry(e); }));
+      container.appendChild(row);
+      if(e.is_dir){
+        const child=document.createElement('div'); container.appendChild(child); let open=false;
+        lbl.onclick=async function(){ open=!open; lbl.textContent=(open?'▾ ':'▸ ')+e.name; if(open){ await renderDir(e.path, depth+1, child); } else { child.innerHTML=''; } };
+      } else {
+        lbl.onclick=function(){ openFile(e.path); };
+      }
+    });
+    if(!entries.length && depth===0) container.textContent='(empty)';
   }
+  async function refreshTree(){ await renderDir('', 0, document.getElementById('tree')); }
+
+  function renameEntry(e){ const nn=prompt('Rename to', e.name); if(!nn||!nn.trim()||nn===e.name) return; const par=parentOf(e.path); const to=par?par+'/'+nn.trim():nn.trim(); fileOp('/api/file/rename',{from:e.path,to:to}); }
+  function deleteEntry(e){ if(confirm('Delete '+e.name+'? This cannot be undone.')) fileOp('/api/file/delete',{path:e.path}); }
+
+  function renderTabs(){
+    const t=document.getElementById('tabs'); t.innerHTML='';
+    tabs.forEach(function(tab,i){
+      const d=document.createElement('div'); d.className='tab'+(i===active?' active':'');
+      const dirty=tab.model.getValue()!==tab.saved;
+      d.textContent=(dirty?'● ':'')+baseName(tab.path); d.title=tab.path; d.onclick=function(){ activate(i); };
+      const x=document.createElement('span'); x.className='x'; x.textContent='×'; x.onclick=function(ev){ ev.stopPropagation(); closeTab(i); };
+      d.appendChild(x); t.appendChild(d);
+    });
+  }
+  function activate(i){ active=i; if(editor) editor.setModel(tabs[i].model); renderTabs(); if(editor) editor.focus(); }
+  function closeTab(i){
+    const tab=tabs[i]; if(tab.model.getValue()!==tab.saved && !confirm('Discard unsaved changes to '+baseName(tab.path)+'?')) return;
+    tab.model.dispose(); tabs.splice(i,1);
+    if(active>=tabs.length) active=tabs.length-1; if(active===i && i>0) active=i-1;
+    if(tabs.length){ activate(Math.max(0,active)); } else { active=-1; if(editor) editor.setModel(null); renderTabs(); }
+  }
+
   async function openFile(path){
-    const r=await api('/api/file/read?projectId='+encodeURIComponent(pid)+'&path='+encodeURIComponent(path));
-    const j=await r.json(); const v=document.getElementById('view');
-    v.textContent = j.too_large?'(too large to edit)':(j.binary?'(binary file)':(j.ok?j.content:('Error: '+(j.stderr||'cannot read'))));
+    const ex=tabs.findIndex(function(t){ return t.path===path; }); if(ex>=0){ activate(ex); return; }
+    const r=await readFile(path);
+    if(r&&r.too_large){ alert('File is too large to edit.'); return; }
+    if(r&&r.binary){ alert('Binary file — cannot edit.'); return; }
+    if(!r||!r.ok){ alert('Cannot open file: '+((r&&r.stderr)||'error')); return; }
+    const model=monaco.editor.createModel(r.content, langOf(path));
+    model.onDidChangeContent(function(){ renderTabs(); });
+    tabs.push({ path:path, model:model, saved:r.content, mtime:r.mtime });
+    activate(tabs.length-1);
   }
-  loadTree('');
-</script></body></html>
+
+  async function saveActive(){
+    if(active<0) return; const tab=tabs[active]; const val=tab.model.getValue();
+    if(liveSession){
+      const cur=await readFile(tab.path);
+      if(cur&&cur.ok&&cur.mtime!==tab.mtime&&cur.content!==tab.saved){
+        if(!confirm('This file changed on disk since you opened it (a live session may have edited it). Overwrite?')) return;
+      }
+    }
+    const res=await fileOp('/api/file/write',{path:tab.path,content:val}, true);
+    if(res&&res.ok){ tab.saved=val; tab.mtime=res.mtime; renderTabs(); }
+    else { alert('Save failed: '+((res&&res.stderr)||'error')); }
+  }
+
+  async function boot(){
+    await refreshTree();
+    try{ const s=await (await api('/api/state')).json();
+      liveSession=(s.sessions||[]).some(function(x){ return x.running && x.projectId===pid; });
+      if(liveSession){ const w=document.getElementById('warn'); w.textContent='⚠ A session is live in this project — saving may collide with its edits.'; w.className='show'; }
+    }catch(_){}
+  }
+
+  document.getElementById('b-newfile').onclick=function(){ const p=prompt('New file (path relative to project root)'); if(p&&p.trim()){ fileOp('/api/file/create',{path:p.trim(),kind:'file'}).then(function(){ openFile(p.trim()); }); } };
+  document.getElementById('b-newdir').onclick=function(){ const p=prompt('New folder (path relative to project root)'); if(p&&p.trim()) fileOp('/api/file/create',{path:p.trim(),kind:'dir'}); };
+  document.getElementById('b-refresh').onclick=refreshTree;
+  window.addEventListener('keydown', function(e){ if((e.metaKey||e.ctrlKey) && (e.key==='s'||e.key==='S')){ e.preventDefault(); saveActive(); } });
+
+  window.MonacoEnvironment={ getWorkerUrl:function(){ return 'data:text/javascript;charset=utf-8,'+encodeURIComponent("self.MonacoEnvironment={baseUrl:'"+location.origin+"/'};importScripts('"+location.origin+"/vs/base/worker/workerMain.js');"); } };
+  require.config({ paths:{ vs:'/vs' } });
+  require(['vs/editor/editor.main'], function(){
+    editor=monaco.editor.create(document.getElementById('editor'), { theme:'vs-dark', automaticLayout:true, model:null, minimap:{enabled:false} });
+    editor.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.KeyS, saveActive);
+    boot();
+  });
+</script>
+</body></html>
