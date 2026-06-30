@@ -375,7 +375,13 @@ fn git_str<'a>(v: &'a serde_json::Value, key: &str) -> &'a str {
 /// Replace the absolute project root in an error string with a placeholder, so a remote
 /// client never sees server filesystem paths.
 fn sanitize_paths(s: &str, root: &str) -> String {
-    if root.is_empty() { s.to_string() } else { s.replace(root, "<project>") }
+    if root.is_empty() { return s.to_string(); }
+    let mut out = s.replace(root, "<project>");
+    if let Ok(canon) = std::fs::canonicalize(root) {
+        let c = canon.to_string_lossy();
+        if c != root { out = out.replace(c.as_ref(), "<project>"); }
+    }
+    out
 }
 
 // ---- File handlers ----

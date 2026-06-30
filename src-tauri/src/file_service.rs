@@ -17,6 +17,9 @@ pub fn resolve_in_root(root: &str, rel: &str) -> Option<String> {
     if rel.starts_with('/') || rel.starts_with('\\') {
         return None; // absolute path — the API speaks project-relative paths only
     }
+    if rel.contains('\0') {
+        return None; // NUL is never valid in a path; avoid truncation ambiguity
+    }
     let windows_root = matches!(root.as_bytes().get(1), Some(b':')) || (root.contains('\\') && !root.contains('/'));
     let base = root.trim_end_matches(['/', '\\']).to_string();
     let mut parts: Vec<&str> = Vec::new();
@@ -295,6 +298,7 @@ mod tests {
         assert_eq!(resolve_in_root(root, "a/../../b"), None);
         assert_eq!(resolve_in_root(root, "/etc/passwd"), None);
         assert_eq!(resolve_in_root(root, "C:\\Windows"), None);
+        assert_eq!(resolve_in_root(root, "a\0b"), None);
     }
 
     #[test]
