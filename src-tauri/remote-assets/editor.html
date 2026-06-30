@@ -146,7 +146,7 @@
   document.getElementById('b-refresh').onclick=refreshTree;
   window.addEventListener('keydown', function(e){ if((e.metaKey||e.ctrlKey) && (e.key==='s'||e.key==='S')){ e.preventDefault(); saveActive(); } });
 
-  window.MonacoEnvironment={ getWorkerUrl:function(){ return 'data:text/javascript;charset=utf-8,'+encodeURIComponent("self.MonacoEnvironment={baseUrl:'"+location.origin+"/'};importScripts('"+location.origin+"/vs/base/worker/workerMain.js');"); } };
+  window.MonacoEnvironment={ getWorkerUrl:function(){ return '/vs/base/worker/workerMain.js'; } };
   require.config({ paths:{ vs:'/vs' } });
   require(['vs/editor/editor.main'], function(){
     editor=monaco.editor.create(document.getElementById('editor'), { theme:'vs-dark', automaticLayout:true, model:null, minimap:{enabled:false} });
