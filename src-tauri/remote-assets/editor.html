@@ -5,7 +5,7 @@
   *{box-sizing:border-box}
   html,body{margin:0;height:100%}
   body{font:13px system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--text);display:flex;height:100vh;overflow:hidden}
-  #side{width:260px;min-width:160px;background:var(--panel);border-right:1px solid var(--stroke);display:flex;flex-direction:column}
+  #side{position:relative;width:260px;min-width:160px;background:var(--panel);border-right:1px solid var(--stroke);display:flex;flex-direction:column}
   #side-head{display:flex;align-items:center;gap:4px;padding:8px;border-bottom:1px solid var(--stroke)}
   #proj{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #side-head button,.mini{background:transparent;border:0;color:var(--muted);cursor:pointer;font-size:13px;padding:2px 4px;border-radius:4px}
@@ -16,6 +16,11 @@
   .row .lbl{flex:1;overflow:hidden;text-overflow:ellipsis}
   .row .mini{visibility:hidden}
   .row:hover .mini{visibility:visible}
+  #settings{position:absolute;top:40px;left:8px;z-index:10;background:var(--panel);border:1px solid var(--stroke);border-radius:8px;padding:10px;display:none;flex-direction:column;gap:7px;font-size:12px;box-shadow:0 8px 24px #0008}
+  #settings.show{display:flex}
+  #settings label{display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+  #settings input[type=number]{width:50px}
+  #settings input,#settings select{background:var(--bg);color:var(--text);border:1px solid var(--stroke);border-radius:4px;padding:1px 3px}
   #main{flex:1;display:flex;flex-direction:column;min-width:0}
   #warn{color:#e0a33e;font-size:12px;padding:0 10px;line-height:0;overflow:hidden;transition:line-height .1s}
   #warn.show{line-height:28px;border-bottom:1px solid var(--stroke)}
@@ -34,6 +39,19 @@
       <button id="b-newfile" title="New file">＋</button>
       <button id="b-newdir" title="New folder">＋📁</button>
       <button id="b-refresh" title="Refresh">↻</button>
+      <button id="b-settings" title="Settings">⚙</button>
+    </div>
+    <div id="settings">
+      <label><input type="checkbox" id="s-wrap"> Word wrap</label>
+      <label><input type="checkbox" id="s-minimap"> Minimap</label>
+      <label>Font size <input type="number" id="s-font" min="8" max="32" step="1"></label>
+      <label>Theme
+        <select id="s-theme">
+          <option value="vs-dark">Dark</option>
+          <option value="vs">Light</option>
+          <option value="hc-black">High contrast</option>
+        </select></label>
+      <label><input type="checkbox" id="s-autosave"> Autosave</label>
     </div>
     <div id="tree">Loading…</div>
   </div>
@@ -48,6 +66,42 @@
   if(token) localStorage.setItem('helm_token',token);
   const pid=new URLSearchParams(location.search).get('projectId')||'';
   let editor=null, tabs=[], active=-1, liveSession=false;
+
+  // ---- Global settings ----
+  const THEMES=['vs-dark','vs','hc-black'];
+  function loadSettings(){
+    let s={}; try{ s=JSON.parse(localStorage.getItem('helm.editor.settings')||'{}')||{}; }catch(_){}
+    return {
+      wrap: !!s.wrap, minimap: !!s.minimap, autosave: !!s.autosave,
+      fontSize: Math.min(32, Math.max(8, parseInt(s.fontSize,10)||13)),
+      theme: THEMES.indexOf(s.theme)>=0 ? s.theme : 'vs-dark'
+    };
+  }
+  let settings=loadSettings();
+  function saveSettings(){ try{ localStorage.setItem('helm.editor.settings', JSON.stringify(settings)); }catch(_){} }
+  function applySettings(){
+    if(!editor) return;
+    editor.updateOptions({ wordWrap: settings.wrap?'on':'off', minimap:{enabled:settings.minimap}, fontSize:settings.fontSize });
+    monaco.editor.setTheme(settings.theme);
+  }
+
+  // ---- Per-project tab persistence ----
+  const TABS_KEY='helm.editor.tabs.'+pid;
+  let persistTimer=null;
+  function persistTabs(){
+    if(persistTimer) clearTimeout(persistTimer);
+    persistTimer=setTimeout(function(){
+      try{
+        const cursorByPath={};
+        tabs.forEach(function(t){ if(t.cursor) cursorByPath[t.path]=t.cursor; });
+        localStorage.setItem(TABS_KEY, JSON.stringify({
+          openPaths: tabs.map(function(t){ return t.path; }),
+          activePath: active>=0 ? tabs[active].path : null,
+          cursorByPath: cursorByPath
+        }));
+      }catch(_){}
+    }, 300);
+  }
 
   const LANGS={js:'javascript',jsx:'javascript',mjs:'javascript',cjs:'javascript',ts:'typescript',tsx:'typescript',
     json:'json',html:'html',htm:'html',css:'css',scss:'scss',less:'less',md:'markdown',markdown:'markdown',
@@ -97,26 +151,40 @@
       d.appendChild(x); t.appendChild(d);
     });
   }
-  function activate(i){ active=i; if(editor) editor.setModel(tabs[i].model); renderTabs(); if(editor) editor.focus(); }
+  function activate(i){
+    active=i;
+    if(editor){
+      editor.setModel(tabs[i].model);
+      if(tabs[i].cursor){ editor.setPosition(tabs[i].cursor); editor.revealPositionInCenter(tabs[i].cursor); }
+      editor.focus();
+    }
+    renderTabs(); persistTabs();
+  }
   function closeTab(i){
     const tab=tabs[i]; if(tab.model.getValue()!==tab.saved && !confirm('Discard unsaved changes to '+baseName(tab.path)+'?')) return;
     tab.model.dispose(); tabs.splice(i,1);
     if(i<active) active--;
     if(active>=tabs.length) active=tabs.length-1;
-    if(tabs.length){ activate(Math.max(0,active)); } else { active=-1; if(editor) editor.setModel(null); renderTabs(); }
+    if(tabs.length){ activate(Math.max(0,active)); } else { active=-1; if(editor) editor.setModel(null); renderTabs(); persistTabs(); }
   }
 
-  async function openFile(path){
-    if(!editor){ alert('Editor is still loading — try again in a moment.'); return; }
+  let autosaveTimer=null;
+  function scheduleAutosave(){ if(autosaveTimer) clearTimeout(autosaveTimer); autosaveTimer=setTimeout(function(){ if(settings.autosave) saveActive(); }, 1000); }
+  function onModelChange(){ renderTabs(); if(settings.autosave) scheduleAutosave(); }
+
+  async function openFile(path, restoreCursor, silent){
+    if(!editor){ if(!silent) alert('Editor is still loading — try again in a moment.'); return; }
     const ex=tabs.findIndex(function(t){ return t.path===path; }); if(ex>=0){ activate(ex); return; }
     const r=await readFile(path);
-    if(r&&r.too_large){ alert('File is too large to edit.'); return; }
-    if(r&&r.binary){ alert('Binary file — cannot edit.'); return; }
-    if(!r||!r.ok){ alert('Cannot open file: '+((r&&r.stderr)||'error')); return; }
-    const model=monaco.editor.createModel(r.content, langOf(path));
-    model.onDidChangeContent(function(){ renderTabs(); });
-    tabs.push({ path:path, model:model, saved:r.content, mtime:r.mtime });
+    if(r&&r.too_large){ if(!silent) alert('File is too large to edit.'); return; }
+    if(r&&r.binary){ if(!silent) alert('Binary file — cannot edit.'); return; }
+    if(!r||!r.ok){ if(!silent) alert('Cannot open file: '+((r&&r.stderr)||'error')); return; }
+    const uri=monaco.Uri.file('/'+path);
+    const model=monaco.editor.getModel(uri) || monaco.editor.createModel(r.content, langOf(path), uri);
+    model.onDidChangeContent(onModelChange);
+    tabs.push({ path:path, model:model, saved:r.content, mtime:r.mtime, cursor: restoreCursor||null });
     activate(tabs.length-1);
+    persistTabs();
   }
 
   async function saveActive(){
@@ -132,11 +200,19 @@
     else { alert('Save failed: '+((res&&res.stderr)||'error')); }
   }
 
+  async function restoreTabs(){
+    let state=null; try{ state=JSON.parse(localStorage.getItem(TABS_KEY)||'null'); }catch(_){}
+    if(!state || !Array.isArray(state.openPaths)) return;
+    const cursors=state.cursorByPath||{};
+    for(let k=0;k<state.openPaths.length;k++){ await openFile(state.openPaths[k], cursors[state.openPaths[k]]||null, true); }
+    if(state.activePath){ const idx=tabs.findIndex(function(t){ return t.path===state.activePath; }); if(idx>=0) activate(idx); }
+  }
+
   async function boot(){
     await refreshTree();
+    await restoreTabs();
     try{ const s=await (await api('/api/state')).json();
       liveSession=(s.sessions||[]).some(function(x){ return x.running && x.projectId===pid; });
-      // liveSession is sampled once at boot; a session started later won't arm the conflict guard (v1 scope)
       if(liveSession){ const w=document.getElementById('warn'); w.textContent='⚠ A session is live in this project — saving may collide with its edits.'; w.className='show'; }
     }catch(_){}
   }
@@ -144,13 +220,40 @@
   document.getElementById('b-newfile').onclick=function(){ const p=prompt('New file (path relative to project root)'); if(p&&p.trim()){ fileOp('/api/file/create',{path:p.trim(),kind:'file'}).then(function(){ openFile(p.trim()); }); } };
   document.getElementById('b-newdir').onclick=function(){ const p=prompt('New folder (path relative to project root)'); if(p&&p.trim()) fileOp('/api/file/create',{path:p.trim(),kind:'dir'}); };
   document.getElementById('b-refresh').onclick=refreshTree;
+
+  function syncSettingsUI(){
+    document.getElementById('s-wrap').checked=settings.wrap;
+    document.getElementById('s-minimap').checked=settings.minimap;
+    document.getElementById('s-font').value=settings.fontSize;
+    document.getElementById('s-theme').value=settings.theme;
+    document.getElementById('s-autosave').checked=settings.autosave;
+  }
+  document.getElementById('b-settings').onclick=function(){ const p=document.getElementById('settings'); const showing=p.classList.toggle('show'); if(showing) syncSettingsUI(); };
+  document.getElementById('s-wrap').onchange=function(e){ settings.wrap=e.target.checked; saveSettings(); applySettings(); };
+  document.getElementById('s-minimap').onchange=function(e){ settings.minimap=e.target.checked; saveSettings(); applySettings(); };
+  document.getElementById('s-font').onchange=function(e){ settings.fontSize=Math.min(32,Math.max(8,parseInt(e.target.value,10)||13)); e.target.value=settings.fontSize; saveSettings(); applySettings(); };
+  document.getElementById('s-theme').onchange=function(e){ settings.theme=THEMES.indexOf(e.target.value)>=0?e.target.value:'vs-dark'; saveSettings(); applySettings(); };
+  document.getElementById('s-autosave').onchange=function(e){ settings.autosave=e.target.checked; saveSettings(); };
+
   window.addEventListener('keydown', function(e){ if((e.metaKey||e.ctrlKey) && (e.key==='s'||e.key==='S')){ e.preventDefault(); saveActive(); } });
 
   window.MonacoEnvironment={ getWorkerUrl:function(){ return '/vs/base/worker/workerMain.js'; } };
   require.config({ paths:{ vs:'/vs' } });
   require(['vs/editor/editor.main'], function(){
-    editor=monaco.editor.create(document.getElementById('editor'), { theme:'vs-dark', automaticLayout:true, model:null, minimap:{enabled:false} });
+    if(monaco.languages.typescript){
+      var diag={ noSemanticValidation:true, noSyntaxValidation:false };
+      var copts={ allowJs:true, allowNonTsExtensions:true, target: monaco.languages.typescript.ScriptTarget.ESNext, moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs };
+      monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions(diag);
+      monaco.languages.typescript.typescriptDefaults.setCompilerOptions(copts);
+      monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions(diag);
+      monaco.languages.typescript.javascriptDefaults.setCompilerOptions(copts);
+    }
+    editor=monaco.editor.create(document.getElementById('editor'), {
+      theme: settings.theme, automaticLayout:true, model:null,
+      minimap:{enabled:settings.minimap}, wordWrap: settings.wrap?'on':'off', fontSize: settings.fontSize
+    });
     editor.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.KeyS, saveActive);
+    editor.onDidChangeCursorPosition(function(){ if(active>=0){ const pos=editor.getPosition(); tabs[active].cursor={lineNumber:pos.lineNumber, column:pos.column}; persistTabs(); } });
     boot();
   });
 </script>
