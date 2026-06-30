@@ -16,6 +16,7 @@ mod ngrok;
 mod push;
 mod hooks;
 mod secure_fs;
+mod editor_protocol;
 
 use state::AppState;
 
@@ -73,6 +74,13 @@ pub fn run() {
             remote_cmd::start_tunnel,
             remote_cmd::stop_tunnel,
         ])
+        .register_asynchronous_uri_scheme_protocol("helmeditor", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || {
+                let response = crate::editor_protocol::handle_editor_request(&app, &request);
+                responder.respond(response);
+            });
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
