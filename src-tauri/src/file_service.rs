@@ -1,10 +1,11 @@
-use helm_core::file_models::{FileBytesResult, FileEntry, FileListResult, FileOpResult, FileReadResult};
+use helm_core::file_models::{FileBytesResult, FileEntry, FileListResult, FileOpResult, FileReadResult, SearchMatch, SearchResult};
 use helm_core::model::ClaudeRuntime;
 use std::process::Command;
 
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_VIEW_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_LIST: usize = 20_000;
+pub const MAX_MATCHES: usize = 1000;
 const EXCLUDE_DIRS: &[&str] = &[".git", "node_modules", "target", "build", "dist", ".build"];
 
 /// Join `rel` onto `root` and confirm the result stays inside `root` by a purely
@@ -271,6 +272,102 @@ pub fn list_all(root: &str, rt: &ClaudeRuntime) -> FileListResult {
         let (paths, truncated) = walk_native(root, MAX_LIST);
         FileListResult { paths, truncated }
     }
+}
+
+/// Parse `path:line:text` grep-style output into capped matches; strip `strip_prefix` from paths.
+fn parse_grep(out: &str, strip_prefix: &str) -> SearchResult {
+    let mut matches: Vec<SearchMatch> = Vec::new();
+    let mut truncated = false;
+    for line in out.lines() {
+        if matches.len() >= MAX_MATCHES { truncated = true; break; }
+        let mut it = line.splitn(3, ':');
+        let (Some(p), Some(l), Some(t)) = (it.next(), it.next(), it.next()) else { continue; };
+        let Ok(ln) = l.parse::<u32>() else { continue; };
+        let rel = p.strip_prefix(strip_prefix).unwrap_or(p).to_string();
+        matches.push(SearchMatch { path: rel, line: ln, text: t.to_string() });
+    }
+    SearchResult { matches, truncated }
+}
+
+/// Run a grep-style tool natively; Some(result) if it ran (exit 0 = matches, 1 = none),
+/// None if the tool is missing (spawn failed) or errored (so the caller tries the next tool).
+fn run_native_grep(args: &[String], strip_prefix: &str) -> Option<SearchResult> {
+    let o = Command::new(&args[0]).args(&args[1..]).output().ok()?;
+    match o.status.code() {
+        Some(0) | Some(1) => Some(parse_grep(&String::from_utf8_lossy(&o.stdout), strip_prefix)),
+        _ => None,
+    }
+}
+
+fn rg_args(query: &str, regex: bool, ci: bool, target: &str) -> Vec<String> {
+    let mut a: Vec<String> = vec!["rg".into(), "--line-number".into(), "--no-heading".into(), "--color".into(), "never".into()];
+    if !regex { a.push("-F".into()); }
+    if ci { a.push("-i".into()); }
+    a.push("-e".into()); a.push(query.into());
+    a.push("--".into()); a.push(target.into());
+    a
+}
+
+fn git_grep_args(query: &str, regex: bool, ci: bool, root: &str) -> Vec<String> {
+    let mut a: Vec<String> = vec!["git".into(), "-C".into(), root.into(), "grep".into(), "-n".into(), "-I".into()];
+    if !regex { a.push("-F".into()); }
+    if ci { a.push("-i".into()); }
+    a.push("-e".into()); a.push(query.into());
+    a
+}
+
+/// Built-in literal search: walk (excludes + cap), skip binary, match lines (case-insensitive optional).
+pub fn builtin_search(root: &str, query: &str, ci: bool) -> SearchResult {
+    let (files, _) = walk_native(root, MAX_LIST);
+    let needle = if ci { query.to_lowercase() } else { query.to_string() };
+    let mut matches: Vec<SearchMatch> = Vec::new();
+    let mut truncated = false;
+    'outer: for rel in files {
+        let Some(joined) = resolve_in_root(root, &rel) else { continue; };
+        let Ok(bytes) = std::fs::read(&joined) else { continue; };
+        if bytes.contains(&0) { continue; } // binary
+        let Ok(content) = String::from_utf8(bytes) else { continue; };
+        for (i, line) in content.lines().enumerate() {
+            let hay = if ci { line.to_lowercase() } else { line.to_string() };
+            if hay.contains(&needle) {
+                if matches.len() >= MAX_MATCHES { truncated = true; break 'outer; }
+                matches.push(SearchMatch { path: rel.clone(), line: (i + 1) as u32, text: line.to_string() });
+            }
+        }
+    }
+    SearchResult { matches, truncated }
+}
+
+pub fn search(root: &str, query: &str, regex: bool, ci: bool, rt: &ClaudeRuntime) -> SearchResult {
+    if query.is_empty() { return SearchResult::default(); }
+    let prefix = format!("{}/", root.trim_end_matches('/'));
+    if let Some(distro) = wsl_distro(root, rt) {
+        // ripgrep → git grep → grep -rn (first that runs), via the distro.
+        let mut grep: Vec<String> = vec!["grep".into(), "-rnI".into()];
+        if !regex { grep.push("-F".into()); }
+        if ci { grep.push("-i".into()); }
+        grep.push("-e".into()); grep.push(query.into());
+        grep.push("--".into()); grep.push(root.into());
+        let candidates = vec![rg_args(query, regex, ci, root), git_grep_args(query, regex, ci, root), grep];
+        for args in &candidates {
+            let argrefs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+            if let Some(o) = wsl_run(distro, &argrefs, None) {
+                match o.status.code() {
+                    Some(0) | Some(1) => {
+                        // git grep paths are repo-relative (no prefix); rg/grep are absolute.
+                        let strip = if args.get(0).map(|s| s.as_str()) == Some("git") { "" } else { prefix.as_str() };
+                        return parse_grep(&String::from_utf8_lossy(&o.stdout), strip);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        return SearchResult::default();
+    }
+    // native: ripgrep (abs paths), then git grep (repo-relative), then built-in literal.
+    if let Some(r) = run_native_grep(&rg_args(query, regex, ci, root), &prefix) { return r; }
+    if let Some(r) = run_native_grep(&git_grep_args(query, regex, ci, root), "") { return r; }
+    builtin_search(root, query, ci)
 }
 
 pub fn write_file(root: &str, rel: &str, content: &str, rt: &ClaudeRuntime) -> FileOpResult {
@@ -548,6 +645,36 @@ mod tests {
         assert_eq!(base64::engine::general_purpose::STANDARD.decode(&r.base64).unwrap(), vec![0u8, 1, 2, 3]);
         // escape blocked
         assert!(!read_bytes(&root, "../escape", &rt).ok);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn builtin_search_finds_literal_matches() {
+        let root = tmp_root();
+        fs::write(format!("{}/a.txt", root), "hello world\nsecond HELLO line\n").unwrap();
+        fs::write(format!("{}/bin", root), [0u8, b'h', b'e']).unwrap(); // binary, skipped
+        // case-sensitive: only the first line
+        let r = builtin_search(root.as_str(), "hello", false);
+        assert_eq!(r.matches.len(), 1);
+        assert_eq!(r.matches[0].path, "a.txt");
+        assert_eq!(r.matches[0].line, 1);
+        assert!(r.matches[0].text.contains("hello world"));
+        // case-insensitive: both lines
+        let ci = builtin_search(root.as_str(), "hello", true);
+        assert_eq!(ci.matches.len(), 2);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn search_finds_matches_end_to_end() {
+        let root = tmp_root();
+        let rt = ClaudeRuntime::Native;
+        fs::write(format!("{}/x.txt", root), "needle here\n").unwrap();
+        // exercises whichever tool is available (ripgrep / git grep / built-in)
+        let r = search(&root, "needle", false, false, &rt);
+        assert!(r.matches.iter().any(|m| m.path == "x.txt" && m.line == 1 && m.text.contains("needle")));
+        // empty query → no matches
+        assert!(search(&root, "", false, false, &rt).matches.is_empty());
         fs::remove_dir_all(&root).ok();
     }
 
