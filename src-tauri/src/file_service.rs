@@ -4,6 +4,8 @@ use std::process::Command;
 
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_VIEW_BYTES: u64 = 10 * 1024 * 1024;
+pub const MAX_LIST: usize = 20_000;
+const EXCLUDE_DIRS: &[&str] = &[".git", "node_modules", "target", "build", "dist", ".build"];
 
 /// Join `rel` onto `root` and confirm the result stays inside `root` by a purely
 /// lexical check that works for native and WSL paths alike. Rejects absolute paths,
@@ -202,6 +204,73 @@ pub fn read_bytes(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileBytesResult 
     }
 }
 
+fn cap_list(mut paths: Vec<String>) -> FileListResult {
+    let truncated = paths.len() > MAX_LIST;
+    paths.truncate(MAX_LIST);
+    FileListResult { paths, truncated }
+}
+
+/// `git ls-files` (cached + untracked, honoring .gitignore) for a native root, or None if not a git repo.
+fn git_ls_files_native(root: &str) -> Option<Vec<String>> {
+    let o = Command::new("git")
+        .args(["-C", root, "ls-files", "--cached", "--others", "--exclude-standard"])
+        .output().ok()?;
+    if o.status.success() {
+        Some(String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect())
+    } else {
+        None // not a git repo / git unavailable → caller falls back to the walk
+    }
+}
+
+/// Bounded recursive walk of a native root, excluding heavy dirs; relative paths.
+fn walk_native(root: &str, max: usize) -> (Vec<String>, bool) {
+    let mut out: Vec<String> = Vec::new();
+    let mut truncated = false;
+    let mut stack: Vec<(std::path::PathBuf, String)> = vec![(std::path::PathBuf::from(root), String::new())];
+    while let Some((dir, rel)) = stack.pop() {
+        if out.len() >= max { truncated = true; break; }
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue; };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let child_rel = if rel.is_empty() { name.clone() } else { format!("{}/{}", rel, name) };
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if is_dir {
+                if !EXCLUDE_DIRS.contains(&name.as_str()) { stack.push((e.path(), child_rel)); }
+            } else if out.len() < max {
+                out.push(child_rel);
+            } else {
+                truncated = true;
+            }
+        }
+    }
+    (out, truncated)
+}
+
+pub fn list_all(root: &str, rt: &ClaudeRuntime) -> FileListResult {
+    if let Some(distro) = wsl_distro(root, rt) {
+        // git ls-files inside the distro (honors .gitignore)
+        if let Some(o) = wsl_run(distro, &["git", "-C", root, "ls-files", "--cached", "--others", "--exclude-standard"], None) {
+            if o.status.success() && !o.stdout.is_empty() {
+                return cap_list(String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect());
+            }
+        }
+        // fallback: `find` for files, strip the root prefix, drop excluded dirs
+        let Some(o) = wsl_run(distro, &["find", root, "-type", "f"], None) else { return FileListResult::default(); };
+        let prefix = format!("{}/", root.trim_end_matches('/'));
+        let paths: Vec<String> = String::from_utf8_lossy(&o.stdout).lines()
+            .filter_map(|p| p.strip_prefix(&prefix).map(String::from))
+            .filter(|rel| !rel.split('/').any(|seg| EXCLUDE_DIRS.contains(&seg)))
+            .collect();
+        cap_list(paths)
+    } else {
+        if let Some(paths) = git_ls_files_native(root) {
+            if !paths.is_empty() { return cap_list(paths); }
+        }
+        let (paths, truncated) = walk_native(root, MAX_LIST);
+        FileListResult { paths, truncated }
+    }
+}
+
 pub fn write_file(root: &str, rel: &str, content: &str, rt: &ClaudeRuntime) -> FileOpResult {
     let Some(joined) = resolve_in_root(root, rel) else { return op_err("path escapes project root"); };
     if let Some(distro) = wsl_distro(&joined, rt) {
@@ -396,6 +465,24 @@ mod tests {
         fs::write(format!("{}/big", root), vec![b'a'; (MAX_VIEW_BYTES + 1) as usize]).unwrap();
         let big = read_file(&root, "big", &rt);
         assert!(big.too_large && !big.ok && big.content.is_empty());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn list_all_walks_and_excludes() {
+        let root = tmp_root();
+        let rt = ClaudeRuntime::Native;
+        fs::create_dir_all(format!("{}/src", root)).unwrap();
+        fs::create_dir_all(format!("{}/node_modules/pkg", root)).unwrap();
+        fs::write(format!("{}/src/main.rs", root), "x").unwrap();
+        fs::write(format!("{}/README.md", root), "x").unwrap();
+        fs::write(format!("{}/node_modules/pkg/index.js", root), "x").unwrap();
+        // (tmp_root is not a git repo, so this exercises the built-in walk fallback)
+        let r = list_all(&root, &rt);
+        assert!(r.paths.contains(&"src/main.rs".to_string()));
+        assert!(r.paths.contains(&"README.md".to_string()));
+        assert!(!r.paths.iter().any(|p| p.contains("node_modules")));
+        assert!(!r.truncated);
         fs::remove_dir_all(&root).ok();
     }
 
