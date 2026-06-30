@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Helm Editor</title>
+<style>
+  body{font:14px system-ui;margin:0;background:#14121a;color:#e8e6ef;display:flex;height:100vh}
+  #tree{width:280px;overflow:auto;border-right:1px solid #2a2733;padding:8px}
+  #tree div{padding:4px 6px;cursor:pointer;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #tree div:hover{background:#ffffff14}
+  pre{flex:1;margin:0;overflow:auto;padding:12px;white-space:pre-wrap}
+</style></head>
+<body><div id="tree">Loading…</div><pre id="view">Select a file. (Placeholder — Monaco editor lands in Plan 3.)</pre>
+<script>
+  let token=(location.hash.length>1)?decodeURIComponent(location.hash.slice(1)).trim():(localStorage.getItem('helm_token')||'');
+  if(token) localStorage.setItem('helm_token',token);
+  const pid=new URLSearchParams(location.search).get('projectId')||'';
+  function api(p,opts){opts=opts||{};opts.headers=Object.assign({'x-helm-token':token,'ngrok-skip-browser-warning':'true'},opts.headers||{});return fetch(p,opts);}
+  async function loadTree(rel){
+    const r=await api('/api/file/tree?projectId='+encodeURIComponent(pid)+'&path='+encodeURIComponent(rel||''));
+    const entries=await r.json(); const t=document.getElementById('tree'); t.innerHTML='';
+    if(rel){ const up=document.createElement('div'); up.textContent='⬆ ..'; up.onclick=()=>loadTree(rel.split('/').slice(0,-1).join('/')); t.appendChild(up); }
+    (entries||[]).forEach(e=>{ const d=document.createElement('div'); d.textContent=(e.is_dir?'📁 ':'📄 ')+e.name;
+      d.onclick=()=>{ e.is_dir?loadTree(e.path):openFile(e.path); }; t.appendChild(d); });
+  }
+  async function openFile(path){
+    const r=await api('/api/file/read?projectId='+encodeURIComponent(pid)+'&path='+encodeURIComponent(path));
+    const j=await r.json(); const v=document.getElementById('view');
+    v.textContent = j.too_large?'(too large to edit)':(j.binary?'(binary file)':(j.ok?j.content:('Error: '+(j.stderr||'cannot read'))));
+  }
+  loadTree('');
+</script></body></html>
