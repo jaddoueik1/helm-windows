@@ -60,14 +60,14 @@ const MANIFEST: &str = include_str!("../remote-assets/manifest.webmanifest");
 const XTERM_JS: &str = include_str!("../remote-assets/xterm.js");
 const XTERM_CSS: &str = include_str!("../remote-assets/xterm.css");
 const XTERM_FIT: &str = include_str!("../remote-assets/xterm-fit.js");
-const EDITOR: &str = include_str!("../remote-assets/editor.html");
+pub(crate) const EDITOR: &str = include_str!("../remote-assets/editor.html");
 
 fn asset(body: &'static str, ct: &'static str) -> Response {
     ([("content-type", ct), ("cache-control", "no-store")], body).into_response()
 }
 
 /// Validate a Monaco-relative path before it is joined onto the cache dir AND the CDN URL.
-fn monaco_rel_ok(rel: &str) -> bool {
+pub(crate) fn monaco_rel_ok(rel: &str) -> bool {
     !rel.is_empty()
         && !rel.starts_with('/')
         && !rel.contains('\\')
@@ -78,7 +78,7 @@ fn monaco_rel_ok(rel: &str) -> bool {
         })
 }
 
-fn monaco_ct(rel: &str) -> &'static str {
+pub(crate) fn monaco_ct(rel: &str) -> &'static str {
     if rel.ends_with(".js") { "application/javascript" }
     else if rel.ends_with(".css") { "text/css" }
     else if rel.ends_with(".ttf") { "font/ttf" }
@@ -88,7 +88,7 @@ fn monaco_ct(rel: &str) -> &'static str {
 }
 
 /// Return the cached Monaco file bytes, downloading once from jsdelivr and caching to disk.
-fn monaco_fetch(rel: &str) -> Option<Vec<u8>> {
+pub(crate) fn monaco_fetch(rel: &str) -> Option<Vec<u8>> {
     use std::io::Read;
     let base = dirs::config_dir().unwrap_or_else(|| std::path::PathBuf::from("."))
         .join("Helm").join("vendor").join("monaco");
@@ -426,7 +426,7 @@ fn git_str<'a>(v: &'a serde_json::Value, key: &str) -> &'a str {
 
 /// Replace the absolute project root in an error string with a placeholder, so a remote
 /// client never sees server filesystem paths.
-fn sanitize_paths(s: &str, root: &str) -> String {
+pub(crate) fn sanitize_paths(s: &str, root: &str) -> String {
     if root.is_empty() { return s.to_string(); }
     let mut out = s.replace(root, "<project>");
     if let Ok(canon) = std::fs::canonicalize(root) {
