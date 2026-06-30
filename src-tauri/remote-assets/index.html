@@ -239,6 +239,7 @@ function render(s){
       acts.appendChild(mk('+ Session','',()=>startSession(p.id,p.name)));
       acts.appendChild(mk('Remove','danger tiny',()=>removeProject(p.id,p.name)));
           acts.appendChild(mk('Source Control','soft',()=>openGit(p.id,p.name,(running[p.id]||[]).length)));
+          acts.appendChild(mk('Editor','soft',()=>openEditor(p.id)));
       c.appendChild(acts); el.appendChild(c);
     });
     if(!sp.projects.length){ const e=document.createElement('p'); e.className='muted'; e.style.margin='0 2px 8px';
@@ -254,6 +255,7 @@ function post(path,obj){ return api(path,{method:'POST',headers:{'Content-Type':
     function gb(label,cls,fn){ const b=document.createElement('button'); b.className=cls; b.textContent=label; b.onclick=fn; return b; }
     function openGit(pid,name,live){ gitPid=pid; gitName=name||''; gitLive=live||0; document.getElementById('git-screen').style.display='flex'; gitRefreshAll(); }
     function closeGit(){ document.getElementById('git-screen').style.display='none'; refresh(); }
+    function openEditor(pid){ location.href='/editor?projectId='+encodeURIComponent(pid)+'#'+encodeURIComponent(token); }
     async function gitGet(p){ const r=await api(p); return r.json(); }
     async function gitDo(path,obj){
       const r=await post(path, Object.assign({projectId:gitPid}, obj||{}));
