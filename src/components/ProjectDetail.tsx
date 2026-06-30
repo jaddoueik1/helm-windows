@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useHelm } from "../store";
 import { TerminalPane } from "./TerminalPane";
 import { ConversationView } from "./ConversationView";
@@ -17,6 +17,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const { project, sessionByProject } = useHelm();
   const [tab, setTab] = useState<Tab>("terminal");
   const [showNew, setShowNew] = useState(false);
+  const [editorOpened, setEditorOpened] = useState(false);
+  useEffect(() => { if (tab === "editor") setEditorOpened(true); }, [tab]);
+  useEffect(() => { setEditorOpened(false); }, [projectId]);
   const p = project(projectId);
   const sessionId = sessionByProject[projectId];
   if (!p) return null;
@@ -48,11 +51,11 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         {tab === "diffs" && <SourceControlPanel projectId={projectId} />}
         {tab === "history" && <HistoryView projectId={projectId} />}
         {tab === "usage" && <UsageView projectId={projectId} />}
-        {tab === "editor" && (
+        {editorOpened && (
           <iframe
             title="editor"
             src={`${editorOrigin()}/editor?projectId=${encodeURIComponent(projectId)}`}
-            style={{ flex: 1, width: "100%", height: "100%", border: "none" }}
+            style={{ flex: 1, width: "100%", height: "100%", border: "none", display: tab === "editor" ? "block" : "none" }}
           />
         )}
       </div>
