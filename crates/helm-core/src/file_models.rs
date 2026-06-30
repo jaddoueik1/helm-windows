@@ -9,6 +9,7 @@ pub struct FileEntry {
 }
 
 /// Result of reading a file. On refusal (`binary`/`too_large`), `content` is empty.
+/// `read_only` is true for files over the edit cap (2 MiB) but under the view cap (10 MiB).
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct FileReadResult {
     pub ok: bool,
@@ -16,6 +17,7 @@ pub struct FileReadResult {
     pub mtime: i64,
     pub binary: bool,
     pub too_large: bool,
+    pub read_only: bool,
     pub stderr: String,
 }
 
@@ -24,5 +26,22 @@ pub struct FileReadResult {
 pub struct FileOpResult {
     pub ok: bool,
     pub mtime: i64,
+    pub stderr: String,
+}
+
+/// Result of a directory listing for quick-open. `truncated` is true when the 20 000 path cap was hit.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct FileListResult {
+    pub paths: Vec<String>,
+    pub truncated: bool,
+}
+
+/// Result of reading raw bytes (for image/binary preview). `base64` is standard base64-encoded content.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct FileBytesResult {
+    pub ok: bool,
+    pub base64: String,
+    pub mime: String,
+    pub too_large: bool,
     pub stderr: String,
 }
