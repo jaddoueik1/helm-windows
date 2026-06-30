@@ -211,12 +211,13 @@ fn cap_list(mut paths: Vec<String>) -> FileListResult {
 }
 
 /// `git ls-files` (cached + untracked, honoring .gitignore) for a native root, or None if not a git repo.
+/// `-z` (NUL-delimited) keeps special/non-ASCII filenames verbatim instead of octal-quoted.
 fn git_ls_files_native(root: &str) -> Option<Vec<String>> {
     let o = Command::new("git")
-        .args(["-C", root, "ls-files", "--cached", "--others", "--exclude-standard"])
+        .args(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
         .output().ok()?;
     if o.status.success() {
-        Some(String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect())
+        Some(o.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).to_string()).collect())
     } else {
         None // not a git repo / git unavailable → caller falls back to the walk
     }
@@ -248,10 +249,11 @@ fn walk_native(root: &str, max: usize) -> (Vec<String>, bool) {
 
 pub fn list_all(root: &str, rt: &ClaudeRuntime) -> FileListResult {
     if let Some(distro) = wsl_distro(root, rt) {
-        // git ls-files inside the distro (honors .gitignore)
-        if let Some(o) = wsl_run(distro, &["git", "-C", root, "ls-files", "--cached", "--others", "--exclude-standard"], None) {
-            if o.status.success() && !o.stdout.is_empty() {
-                return cap_list(String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect());
+        // git ls-files inside the distro (honors .gitignore); `-z` keeps special filenames verbatim.
+        if let Some(o) = wsl_run(distro, &["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], None) {
+            if o.status.success() {
+                let paths: Vec<String> = o.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).to_string()).collect();
+                return cap_list(paths);
             }
         }
         // fallback: `find` for files, strip the root prefix, drop excluded dirs
@@ -264,7 +266,7 @@ pub fn list_all(root: &str, rt: &ClaudeRuntime) -> FileListResult {
         cap_list(paths)
     } else {
         if let Some(paths) = git_ls_files_native(root) {
-            if !paths.is_empty() { return cap_list(paths); }
+            return cap_list(paths);
         }
         let (paths, truncated) = walk_native(root, MAX_LIST);
         FileListResult { paths, truncated }
@@ -483,6 +485,38 @@ mod tests {
         assert!(r.paths.contains(&"README.md".to_string()));
         assert!(!r.paths.iter().any(|p| p.contains("node_modules")));
         assert!(!r.truncated);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn list_all_does_not_follow_symlinked_dirs() {
+        let root = tmp_root();
+        let rt = ClaudeRuntime::Native;
+        fs::create_dir_all(format!("{}/a", root)).unwrap();
+        fs::write(format!("{}/a/f.txt", root), "x").unwrap();
+        // self-referential symlink: a/loop -> a. If followed, the walk recurses/duplicates.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(format!("{}/a", root), format!("{}/a/loop", root)).unwrap();
+        let r = list_all(&root, &rt);
+        assert!(r.paths.contains(&"a/f.txt".to_string()));
+        // a symlinked dir is treated as a non-dir → not descended into.
+        assert!(!r.paths.iter().any(|p| p.contains("loop/loop")));
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn list_all_git_preserves_unicode_filenames() {
+        let root = tmp_root();
+        let rt = ClaudeRuntime::Native;
+        let git = |args: &[&str]| Command::new("git").args(["-C", &root]).args(args).output();
+        if git(&["init"]).map(|o| o.status.success()).unwrap_or(false) {
+            let _ = git(&["config", "user.email", "t@example.com"]);
+            let _ = git(&["config", "user.name", "Test"]);
+            fs::write(format!("{}/café.txt", root), "x").unwrap();
+            let _ = git(&["add", "-A"]);
+            let r = list_all(&root, &rt);
+            assert!(r.paths.contains(&"café.txt".to_string()), "paths = {:?}", r.paths);
+        }
         fs::remove_dir_all(&root).ok();
     }
 
