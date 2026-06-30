@@ -154,8 +154,9 @@
   function activate(i){
     active=i;
     if(editor){
+      const c=tabs[i].cursor;
       editor.setModel(tabs[i].model);
-      if(tabs[i].cursor){ editor.setPosition(tabs[i].cursor); editor.revealPositionInCenter(tabs[i].cursor); }
+      if(c){ editor.setPosition(c); editor.revealPositionInCenter(c); }
       editor.focus();
     }
     renderTabs(); persistTabs();
@@ -176,6 +177,7 @@
     if(!editor){ if(!silent) alert('Editor is still loading — try again in a moment.'); return; }
     const ex=tabs.findIndex(function(t){ return t.path===path; }); if(ex>=0){ activate(ex); return; }
     const r=await readFile(path);
+    const again=tabs.findIndex(function(t){ return t.path===path; }); if(again>=0){ activate(again); return; }
     if(r&&r.too_large){ if(!silent) alert('File is too large to edit.'); return; }
     if(r&&r.binary){ if(!silent) alert('Binary file — cannot edit.'); return; }
     if(!r||!r.ok){ if(!silent) alert('Cannot open file: '+((r&&r.stderr)||'error')); return; }
