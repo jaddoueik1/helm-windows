@@ -1,4 +1,4 @@
-use helm_core::file_models::{FileBytesResult, FileEntry, FileListResult, FileOpResult, FileReadResult, SearchMatch, SearchResult};
+use helm_core::file_models::{FileBytesResult, FileEntry, FileFormatResult, FileListResult, FileOpResult, FileReadResult, SearchMatch, SearchResult};
 use helm_core::model::ClaudeRuntime;
 use std::process::Command;
 
@@ -81,7 +81,7 @@ fn wsl_contained(distro: &str, root: &str, joined: &str) -> bool {
 }
 
 fn op_err(msg: &str) -> FileOpResult {
-    FileOpResult { ok: false, mtime: 0, stderr: msg.to_string() }
+    FileOpResult { ok: false, mtime: 0, trashed: false, stderr: msg.to_string() }
 }
 
 fn read_err(msg: &str) -> FileReadResult {
@@ -382,7 +382,7 @@ pub fn write_file(root: &str, rel: &str, content: &str, rt: &ClaudeRuntime) -> F
                 let mt = wsl_run(distro, &["stat", "-c", "%Y", "--", &joined], None)
                     .map(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<i64>().unwrap_or(0))
                     .unwrap_or(0);
-                FileOpResult { ok: true, mtime: mt, stderr: String::new() }
+                FileOpResult { ok: true, mtime: mt, trashed: false, stderr: String::new() }
             }
             Some(o) => op_err(&String::from_utf8_lossy(&o.stderr)),
             None => op_err("cannot write file"),
@@ -391,7 +391,7 @@ pub fn write_file(root: &str, rel: &str, content: &str, rt: &ClaudeRuntime) -> F
         if !native_contained(root, &joined) { return op_err("path escapes project root"); }
         if let Some(parent) = std::path::Path::new(&joined).parent() { let _ = std::fs::create_dir_all(parent); }
         match std::fs::write(&joined, content) {
-            Ok(_) => FileOpResult { ok: true, mtime: native_mtime(&joined), stderr: String::new() },
+            Ok(_) => FileOpResult { ok: true, mtime: native_mtime(&joined), trashed: false, stderr: String::new() },
             Err(e) => op_err(&e.to_string()),
         }
     }
@@ -410,7 +410,7 @@ pub fn create(root: &str, rel: &str, kind: &str, rt: &ClaudeRuntime) -> FileOpRe
             vec!["touch", "--", &joined]
         };
         return match wsl_run(distro, &args, None) {
-            Some(o) if o.status.success() => FileOpResult { ok: true, mtime: 0, stderr: String::new() },
+            Some(o) if o.status.success() => FileOpResult { ok: true, mtime: 0, trashed: false, stderr: String::new() },
             Some(o) => op_err(&String::from_utf8_lossy(&o.stderr)),
             None => op_err("cannot create"),
         };
@@ -423,7 +423,7 @@ pub fn create(root: &str, rel: &str, kind: &str, rt: &ClaudeRuntime) -> FileOpRe
         std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&joined).map(|_| ())
     };
     match res {
-        Ok(_) => FileOpResult { ok: true, mtime: 0, stderr: String::new() },
+        Ok(_) => FileOpResult { ok: true, mtime: 0, trashed: false, stderr: String::new() },
         Err(e) => op_err(&e.to_string()),
     }
 }
@@ -435,14 +435,14 @@ pub fn rename(root: &str, from_rel: &str, to_rel: &str, rt: &ClaudeRuntime) -> F
     if let Some(distro) = wsl_distro(&from, rt) {
         if !wsl_contained(distro, root, &from) || !wsl_contained(distro, root, &to) { return op_err("path escapes project root"); }
         return match wsl_run(distro, &["mv", "--", &from, &to], None) {
-            Some(o) if o.status.success() => FileOpResult { ok: true, mtime: 0, stderr: String::new() },
+            Some(o) if o.status.success() => FileOpResult { ok: true, mtime: 0, trashed: false, stderr: String::new() },
             Some(o) => op_err(&String::from_utf8_lossy(&o.stderr)),
             None => op_err("cannot rename"),
         };
     }
     if !native_contained(root, &from) || !native_contained(root, &to) { return op_err("path escapes project root"); }
     match std::fs::rename(&from, &to) {
-        Ok(_) => FileOpResult { ok: true, mtime: 0, stderr: String::new() },
+        Ok(_) => FileOpResult { ok: true, mtime: 0, trashed: false, stderr: String::new() },
         Err(e) => op_err(&e.to_string()),
     }
 }
@@ -454,7 +454,7 @@ pub fn delete(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileOpResult {
     if let Some(distro) = wsl_distro(&joined, rt) {
         if !wsl_contained(distro, root, &joined) { return op_err("path escapes project root"); }
         return match wsl_run(distro, &["rm", "-rf", "--", &joined], None) {
-            Some(o) if o.status.success() => FileOpResult { ok: true, mtime: 0, stderr: String::new() },
+            Some(o) if o.status.success() => FileOpResult { ok: true, mtime: 0, trashed: false, stderr: String::new() },
             Some(o) => op_err(&String::from_utf8_lossy(&o.stderr)),
             None => op_err("cannot delete"),
         };
@@ -463,7 +463,7 @@ pub fn delete(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileOpResult {
     let path = std::path::Path::new(&joined);
     let res = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
     match res {
-        Ok(_) => FileOpResult { ok: true, mtime: 0, stderr: String::new() },
+        Ok(_) => FileOpResult { ok: true, mtime: 0, trashed: false, stderr: String::new() },
         Err(e) => op_err(&e.to_string()),
     }
 }

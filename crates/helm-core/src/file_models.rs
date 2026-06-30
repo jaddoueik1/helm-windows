@@ -22,10 +22,21 @@ pub struct FileReadResult {
 }
 
 /// Result of a mutating file op. `mtime` is the file's new mtime after a write (else 0).
+/// `trashed` is true when a delete moved the target to the OS Trash/Recycle Bin (vs a hard delete).
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct FileOpResult {
     pub ok: bool,
     pub mtime: i64,
+    pub trashed: bool,
+    pub stderr: String,
+}
+
+/// Result of formatting a buffer through a stdin→stdout formatter.
+/// On `ok`, `formatted` holds the formatted text; on failure `stderr` explains why and the caller keeps the original.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct FileFormatResult {
+    pub ok: bool,
+    pub formatted: String,
     pub stderr: String,
 }
 
