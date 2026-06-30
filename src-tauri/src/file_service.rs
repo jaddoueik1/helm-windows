@@ -453,6 +453,7 @@ pub fn delete(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileOpResult {
     if resolve_in_root(root, rel) == resolve_in_root(root, "") { return op_err("refusing to delete project root"); }
     if let Some(distro) = wsl_distro(&joined, rt) {
         if !wsl_contained(distro, root, &joined) { return op_err("path escapes project root"); }
+        // No Recycle Bin inside WSL — hard delete.
         return match wsl_run(distro, &["rm", "-rf", "--", &joined], None) {
             Some(o) if o.status.success() => FileOpResult { ok: true, mtime: 0, trashed: false, stderr: String::new() },
             Some(o) => op_err(&String::from_utf8_lossy(&o.stderr)),
@@ -460,11 +461,10 @@ pub fn delete(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileOpResult {
         };
     }
     if !native_contained(root, &joined) { return op_err("path escapes project root"); }
-    let path = std::path::Path::new(&joined);
-    let res = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
-    match res {
-        Ok(_) => FileOpResult { ok: true, mtime: 0, trashed: false, stderr: String::new() },
-        Err(e) => op_err(&e.to_string()),
+    // Native (Windows Recycle Bin / macOS Trash): recoverable delete.
+    match trash::delete(&joined) {
+        Ok(_) => FileOpResult { ok: true, mtime: 0, trashed: true, stderr: String::new() },
+        Err(e) => op_err(&format!("could not move to Trash: {e}")),
     }
 }
 
@@ -830,6 +830,23 @@ mod tests {
         assert!(r.ok, "stderr: {}", r.stderr);
         assert!(r.formatted.contains("fn main()"));
         assert_ne!(r.formatted, "fn  main( ){let x=1;}");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn delete_moves_native_file_to_trash() {
+        let root = tmp_root();
+        let rt = ClaudeRuntime::Native;
+        let p = format!("{}/gone-{}.txt", root, uuid::Uuid::new_v4());
+        let rel = std::path::Path::new(&p).file_name().unwrap().to_string_lossy().to_string();
+        fs::write(&p, "bye").unwrap();
+        let r = delete(&root, &rel, &rt);
+        assert!(r.ok, "stderr: {}", r.stderr);
+        assert!(r.trashed);
+        assert!(!std::path::Path::new(&p).exists());
+        // root + escape still refused
+        assert!(!delete(&root, "/etc/passwd", &rt).ok);
+        assert!(!delete(&root, "", &rt).ok);
         fs::remove_dir_all(&root).ok();
     }
 }
