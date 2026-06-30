@@ -468,6 +468,107 @@ pub fn delete(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileOpResult {
     }
 }
 
+/// Lower-cased extension of a relative path, or "" if none.
+fn ext_of(rel: &str) -> String {
+    std::path::Path::new(rel).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+/// Built-in extension → formatter argv allowlist (program first). `abs` is the sandbox-validated
+/// absolute path, used only as a filename hint where the formatter needs it for config/parser inference.
+/// Returns None for unknown extensions (the caller keeps the original text).
+fn formatter_argv(ext: &str, abs: &str) -> Option<Vec<String>> {
+    let owned = |parts: &[&str]| -> Option<Vec<String>> { Some(parts.iter().map(|s| s.to_string()).collect()) };
+    match ext {
+        "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "json" | "css" | "scss" | "less"
+        | "html" | "vue" | "md" | "markdown" | "yaml" | "yml" =>
+            Some(vec!["prettier".to_string(), "--stdin-filepath".to_string(), abs.to_string()]),
+        "py" => owned(&["black", "-q", "-"]),
+        "rs" => owned(&["rustfmt", "--emit", "stdout"]),
+        "go" => owned(&["gofmt"]),
+        "c" | "cc" | "cpp" | "cxx" | "h" | "hpp" | "hh" =>
+            Some(vec!["clang-format".to_string(), format!("--assume-filename={abs}")]),
+        _ => None,
+    }
+}
+
+fn fmt_err(msg: &str) -> FileFormatResult {
+    FileFormatResult { ok: false, formatted: String::new(), stderr: msg.to_string() }
+}
+
+/// Run a native filter command feeding `stdin` and capturing stdout/stderr.
+/// Returns None if the program could not be spawned (formatter not installed).
+/// stdin is written on a background thread so a large buffer can't deadlock against stdout.
+fn run_filter(argv: &[String], stdin: &[u8], cwd: &str, extra_bin: &str) -> Option<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]).current_dir(cwd)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Ok(path) = std::env::var("PATH") {
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        cmd.env("PATH", format!("{extra_bin}{sep}{path}"));
+    }
+    let mut child = cmd.spawn().ok()?;
+    let mut si = child.stdin.take()?;
+    let buf = stdin.to_vec();
+    let writer = std::thread::spawn(move || { let _ = si.write_all(&buf); });
+    let out = child.wait_with_output().ok()?;
+    let _ = writer.join();
+    Some(out)
+}
+
+/// Run a filter inside a WSL distro, feeding `stdin` and capturing stdout (unlike `wsl_run`,
+/// which nulls stdout). stdin is written on a background thread to avoid a pipe deadlock.
+fn wsl_filter(distro: &str, args: &[&str], stdin: &[u8]) -> Option<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut cmd = Command::new("wsl");
+    cmd.args(["-d", distro, "--"]).args(args)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().ok()?;
+    let mut si = child.stdin.take()?;
+    let buf = stdin.to_vec();
+    let writer = std::thread::spawn(move || { let _ = si.write_all(&buf); });
+    let out = child.wait_with_output().ok()?;
+    let _ = writer.join();
+    Some(out)
+}
+
+/// Format `content` with the language's formatter (chosen from the extension allowlist), feeding the
+/// buffer on stdin and returning the formatted text. Never reads or writes the file on disk; the
+/// sandbox-validated path is passed only as the formatter's filename hint where it needs one.
+pub fn format(root: &str, rel: &str, content: &str, rt: &ClaudeRuntime) -> FileFormatResult {
+    let Some(joined) = resolve_in_root(root, rel) else { return fmt_err("path escapes project root"); };
+    let ext = ext_of(rel);
+    let Some(argv) = formatter_argv(&ext, &joined) else {
+        return fmt_err(&format!("no formatter for .{ext}"));
+    };
+    let take_output = |o: std::process::Output, content: &str| -> FileFormatResult {
+        // Guard against a formatter that exits 0 but emits nothing on non-empty input (would blank the file).
+        if o.status.success() && (!o.stdout.is_empty() || content.is_empty()) {
+            FileFormatResult { ok: true, formatted: String::from_utf8_lossy(&o.stdout).to_string(), stderr: String::new() }
+        } else {
+            let err = String::from_utf8_lossy(&o.stderr).to_string();
+            fmt_err(if err.is_empty() { "formatter failed" } else { &err })
+        }
+    };
+    if let Some(distro) = wsl_distro(&joined, rt) {
+        if !wsl_contained(distro, root, &joined) { return fmt_err("path escapes project root"); }
+        let refs: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
+        match wsl_filter(distro, &refs, content.as_bytes()) {
+            Some(o) => take_output(o, content),
+            None => fmt_err("formatter not available"),
+        }
+    } else {
+        if !native_contained(root, &joined) { return fmt_err("path escapes project root"); }
+        let extra_bin = format!("{root}/node_modules/.bin");
+        match run_filter(&argv, content.as_bytes(), root, &extra_bin) {
+            Some(o) => take_output(o, content),
+            None => fmt_err("formatter not available"),
+        }
+    }
+}
+
 /// Defense-in-depth for NATIVE paths: canonicalize the deepest existing ancestor of
 /// `joined` and confirm it resolves inside the canonicalized `root` — catching symlinks
 /// that escape the project. (WSL-resident paths skip this; they rely on the lexical guard.)
@@ -692,6 +793,43 @@ mod tests {
         assert!(!read_file(&root, "../escape", &rt).ok);
         assert!(!write_file(&root, "../escape", "x", &rt).ok);
         assert!(!delete(&root, "/etc/passwd", &rt).ok);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn formatter_argv_allowlist() {
+        assert_eq!(formatter_argv("js", "/p/a.js"), Some(vec!["prettier".to_string(), "--stdin-filepath".to_string(), "/p/a.js".to_string()]));
+        assert_eq!(formatter_argv("ts", "/p/a.ts"), Some(vec!["prettier".to_string(), "--stdin-filepath".to_string(), "/p/a.ts".to_string()]));
+        assert_eq!(formatter_argv("py", "/p/a.py"), Some(vec!["black".to_string(), "-q".to_string(), "-".to_string()]));
+        assert_eq!(formatter_argv("rs", "/p/a.rs"), Some(vec!["rustfmt".to_string(), "--emit".to_string(), "stdout".to_string()]));
+        assert_eq!(formatter_argv("go", "/p/a.go"), Some(vec!["gofmt".to_string()]));
+        assert_eq!(formatter_argv("cpp", "/p/a.cpp"), Some(vec!["clang-format".to_string(), "--assume-filename=/p/a.cpp".to_string()]));
+        // unknown / no extension → no formatter
+        assert_eq!(formatter_argv("txt", "/p/a.txt"), None);
+        assert_eq!(formatter_argv("", "/p/a"), None);
+    }
+
+    #[test]
+    fn format_unknown_extension_is_not_ok() {
+        let root = tmp_root();
+        let r = format(&root, "notes.txt", "hello", &ClaudeRuntime::Native);
+        assert!(!r.ok);
+        assert!(r.formatted.is_empty());
+        assert!(!r.stderr.is_empty());
+        // escape is refused
+        assert!(!format(&root, "../escape.rs", "fn x(){}", &ClaudeRuntime::Native).ok);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn format_runs_rustfmt_when_available() {
+        // rustfmt ships with the Rust toolchain used to run these tests.
+        if Command::new("rustfmt").arg("--version").output().map(|o| !o.status.success()).unwrap_or(true) { return; }
+        let root = tmp_root();
+        let r = format(&root, "a.rs", "fn  main( ){let x=1;}", &ClaudeRuntime::Native);
+        assert!(r.ok, "stderr: {}", r.stderr);
+        assert!(r.formatted.contains("fn main()"));
+        assert_ne!(r.formatted, "fn  main( ){let x=1;}");
         fs::remove_dir_all(&root).ok();
     }
 }
