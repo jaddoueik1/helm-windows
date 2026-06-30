@@ -100,7 +100,9 @@ fn monaco_fetch(rel: &str) -> Option<Vec<u8>> {
     resp.into_reader().read_to_end(&mut bytes).ok()?;
     if bytes.is_empty() { return None; }
     if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
-    let _ = std::fs::write(&path, &bytes);
+    let fname = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{}.part", fname));
+    if std::fs::write(&tmp, &bytes).is_ok() { let _ = std::fs::rename(&tmp, &path); }
     Some(bytes)
 }
 

@@ -101,11 +101,13 @@
   function closeTab(i){
     const tab=tabs[i]; if(tab.model.getValue()!==tab.saved && !confirm('Discard unsaved changes to '+baseName(tab.path)+'?')) return;
     tab.model.dispose(); tabs.splice(i,1);
-    if(active>=tabs.length) active=tabs.length-1; if(active===i && i>0) active=i-1;
+    if(i<active) active--;
+    if(active>=tabs.length) active=tabs.length-1;
     if(tabs.length){ activate(Math.max(0,active)); } else { active=-1; if(editor) editor.setModel(null); renderTabs(); }
   }
 
   async function openFile(path){
+    if(!editor){ alert('Editor is still loading — try again in a moment.'); return; }
     const ex=tabs.findIndex(function(t){ return t.path===path; }); if(ex>=0){ activate(ex); return; }
     const r=await readFile(path);
     if(r&&r.too_large){ alert('File is too large to edit.'); return; }
@@ -134,6 +136,7 @@
     await refreshTree();
     try{ const s=await (await api('/api/state')).json();
       liveSession=(s.sessions||[]).some(function(x){ return x.running && x.projectId===pid; });
+      // liveSession is sampled once at boot; a session started later won't arm the conflict guard (v1 scope)
       if(liveSession){ const w=document.getElementById('warn'); w.textContent='⚠ A session is live in this project — saving may collide with its edits.'; w.className='show'; }
     }catch(_){}
   }
