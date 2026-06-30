@@ -21,8 +21,11 @@ fn pct_decode(s: &str) -> String {
     while i < bytes.len() {
         match bytes[i] {
             b'%' if i + 2 < bytes.len() => {
-                if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) { out.push(b); i += 3; }
-                else { out.push(bytes[i]); i += 1; }
+                let hx = |c: u8| (c as char).to_digit(16);
+                match (hx(bytes[i + 1]), hx(bytes[i + 2])) {
+                    (Some(h), Some(l)) => { out.push((h * 16 + l) as u8); i += 3; }
+                    _ => { out.push(bytes[i]); i += 1; }
+                }
             }
             b'+' => { out.push(b' '); i += 1; }
             c => { out.push(c); i += 1; }
