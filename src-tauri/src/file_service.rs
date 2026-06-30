@@ -1,8 +1,9 @@
-use helm_core::file_models::{FileEntry, FileOpResult, FileReadResult};
+use helm_core::file_models::{FileBytesResult, FileEntry, FileListResult, FileOpResult, FileReadResult};
 use helm_core::model::ClaudeRuntime;
 use std::process::Command;
 
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_VIEW_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Join `rel` onto `root` and confirm the result stays inside `root` by a purely
 /// lexical check that works for native and WSL paths alike. Rejects absolute paths,
@@ -124,35 +125,80 @@ pub fn list_dir(root: &str, rel: &str, rt: &ClaudeRuntime) -> Vec<FileEntry> {
 
 pub fn read_file(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileReadResult {
     let Some(joined) = resolve_in_root(root, rel) else { return read_err("path escapes project root"); };
-    let (bytes, mtime) = if let Some(distro) = wsl_distro(&joined, rt) {
+    let (bytes, mtime, read_only) = if let Some(distro) = wsl_distro(&joined, rt) {
         if !wsl_contained(distro, root, &joined) { return read_err("path escapes project root"); }
         let size = wsl_run(distro, &["stat", "-c", "%s", "--", &joined], None)
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().unwrap_or(0))
             .unwrap_or(0);
-        if size > MAX_FILE_BYTES {
+        if size > MAX_VIEW_BYTES {
             return FileReadResult { too_large: true, ..Default::default() };
         }
+        let read_only = size > MAX_FILE_BYTES;
         let Some(o) = wsl_run(distro, &["cat", "--", &joined], None) else { return read_err("cannot read file"); };
         if !o.status.success() { return read_err(&String::from_utf8_lossy(&o.stderr)); }
         let mt = wsl_run(distro, &["stat", "-c", "%Y", "--", &joined], None)
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<i64>().unwrap_or(0))
             .unwrap_or(0);
-        (o.stdout, mt)
+        (o.stdout, mt, read_only)
     } else {
         if !native_contained(root, &joined) { return read_err("path escapes project root"); }
         let Ok(meta) = std::fs::metadata(&joined) else { return read_err("cannot stat file"); };
-        if meta.len() > MAX_FILE_BYTES {
+        if meta.len() > MAX_VIEW_BYTES {
             return FileReadResult { too_large: true, ..Default::default() };
         }
+        let read_only = meta.len() > MAX_FILE_BYTES;
         let Ok(b) = std::fs::read(&joined) else { return read_err("cannot read file"); };
-        (b, native_mtime(&joined))
+        (b, native_mtime(&joined), read_only)
     };
     if bytes.contains(&0) {
         return FileReadResult { binary: true, ..Default::default() };
     }
     match String::from_utf8(bytes) {
-        Ok(content) => FileReadResult { ok: true, content, mtime, ..Default::default() },
+        Ok(content) => FileReadResult { ok: true, content, mtime, read_only, ..Default::default() },
         Err(_) => FileReadResult { binary: true, ..Default::default() },
+    }
+}
+
+fn mime_for(path: &str) -> String {
+    let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        _ => "application/octet-stream",
+    }
+    .to_string()
+}
+
+pub fn read_bytes(root: &str, rel: &str, rt: &ClaudeRuntime) -> FileBytesResult {
+    let err = |m: &str| FileBytesResult { stderr: m.to_string(), ..Default::default() };
+    let Some(joined) = resolve_in_root(root, rel) else { return err("path escapes project root"); };
+    let bytes: Vec<u8> = if let Some(distro) = wsl_distro(&joined, rt) {
+        if !wsl_contained(distro, root, &joined) { return err("path escapes project root"); }
+        let size = wsl_run(distro, &["stat", "-c", "%s", "--", &joined], None)
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().unwrap_or(0)).unwrap_or(0);
+        if size > MAX_VIEW_BYTES { return FileBytesResult { too_large: true, ..Default::default() }; }
+        let Some(o) = wsl_run(distro, &["cat", "--", &joined], None) else { return err("cannot read file"); };
+        if !o.status.success() { return err(&String::from_utf8_lossy(&o.stderr)); }
+        o.stdout
+    } else {
+        if !native_contained(root, &joined) { return err("path escapes project root"); }
+        let Ok(meta) = std::fs::metadata(&joined) else { return err("cannot stat file"); };
+        if meta.len() > MAX_VIEW_BYTES { return FileBytesResult { too_large: true, ..Default::default() }; }
+        let Ok(b) = std::fs::read(&joined) else { return err("cannot read file"); };
+        b
+    };
+    use base64::Engine;
+    FileBytesResult {
+        ok: true,
+        base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+        mime: mime_for(rel),
+        too_large: false,
+        stderr: String::new(),
     }
 }
 
@@ -346,9 +392,41 @@ mod tests {
         fs::write(format!("{}/bin", root), [0u8, 1, 2, 3]).unwrap();
         let b = read_file(&root, "bin", &rt);
         assert!(b.binary && !b.ok && b.content.is_empty());
-        fs::write(format!("{}/big", root), vec![b'a'; (MAX_FILE_BYTES + 1) as usize]).unwrap();
+        // Over the view cap (10 MiB) → too_large; between edit cap and view cap → read_only (tested separately)
+        fs::write(format!("{}/big", root), vec![b'a'; (MAX_VIEW_BYTES + 1) as usize]).unwrap();
         let big = read_file(&root, "big", &rt);
         assert!(big.too_large && !big.ok && big.content.is_empty());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn read_marks_large_files_read_only() {
+        let root = tmp_root();
+        let rt = ClaudeRuntime::Native;
+        // 3 MiB: over the 2 MiB edit cap, under the 10 MiB view cap → read-only, content returned
+        fs::write(format!("{}/big.txt", root), vec![b'a'; 3 * 1024 * 1024]).unwrap();
+        let r = read_file(&root, "big.txt", &rt);
+        assert!(r.ok && r.read_only && !r.too_large);
+        assert_eq!(r.content.len(), 3 * 1024 * 1024);
+        // over the view cap → too_large, no content
+        fs::write(format!("{}/huge.txt", root), vec![b'a'; (MAX_VIEW_BYTES + 1) as usize]).unwrap();
+        let h = read_file(&root, "huge.txt", &rt);
+        assert!(h.too_large && !h.ok && h.content.is_empty());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn read_bytes_returns_base64_and_caps() {
+        let root = tmp_root();
+        let rt = ClaudeRuntime::Native;
+        fs::write(format!("{}/p.png", root), [0u8, 1, 2, 3]).unwrap();
+        let r = read_bytes(&root, "p.png", &rt);
+        assert!(r.ok && !r.too_large);
+        assert_eq!(r.mime, "image/png");
+        use base64::Engine;
+        assert_eq!(base64::engine::general_purpose::STANDARD.decode(&r.base64).unwrap(), vec![0u8, 1, 2, 3]);
+        // escape blocked
+        assert!(!read_bytes(&root, "../escape", &rt).ok);
         fs::remove_dir_all(&root).ok();
     }
 
