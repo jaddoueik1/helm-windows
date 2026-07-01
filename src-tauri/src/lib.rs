@@ -38,6 +38,8 @@ pub fn run() {
             commands::resize_pty,
             commands::read_conversation,
             commands::list_history,
+            commands::list_superpowers,
+            commands::read_superpowers_doc,
             commands::resume_session,
             commands::git_status,
             commands::git_diff,
