@@ -85,9 +85,50 @@ pub fn sort_docs(docs: &mut [SuperDoc]) {
     });
 }
 
+/// List a project's specs and plans. Never fails; a missing folder yields `available: false`.
+pub fn list(project_path: &Path) -> SuperpowersListing {
+    let specs = docs_in(project_path, SPECS_REL, DocKind::Spec);
+    let plans = docs_in(project_path, PLANS_REL, DocKind::Plan);
+    SuperpowersListing { available: !specs.is_empty() || !plans.is_empty(), specs, plans }
+}
+
+fn docs_in(root: &Path, dir_rel: &str, kind: DocKind) -> Vec<SuperDoc> {
+    let mut out: Vec<SuperDoc> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(root.join(dir_rel)) {
+        for e in entries.flatten() {
+            if !e.path().is_file() { continue; }
+            let name = e.file_name().to_string_lossy().to_string();
+            if !name.to_lowercase().ends_with(".md") { continue; }
+            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+            out.push(SuperDoc::make(kind.clone(), &name, dir_rel, size));
+        }
+    }
+    sort_docs(&mut out);
+    out
+}
+
+/// Read a doc's UTF-8 contents. `rel_path` must stay inside `docs/superpowers/` and end in `.md`.
+pub fn read(project_path: &Path, rel_path: &str) -> Result<String, String> {
+    if !rel_path.ends_with(".md")
+        || !rel_path.starts_with("docs/superpowers/")
+        || rel_path.contains("..")
+        || rel_path.contains('\\')
+    {
+        return Err("invalid path".to_string());
+    }
+    std::fs::read_to_string(project_path.join(rel_path)).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    fn unique_tmp(prefix: &str) -> std::path::PathBuf {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("{prefix}-{n}"))
+    }
 
     #[test]
     fn spec_title_date_and_design_suffix() {
@@ -125,5 +166,52 @@ mod tests {
         sort_docs(&mut v);
         assert_eq!(v.iter().map(|d| d.file_name.as_str()).collect::<Vec<_>>(),
                    vec!["2026-05-10-aaa.md", "2026-05-10-zzz.md", "2026-05-01-bbb.md", "manual.md"]);
+    }
+
+    #[test]
+    fn lists_groups_and_available() {
+        let root = unique_tmp("helm-sp");
+        let specs = root.join("docs/superpowers/specs");
+        let plans = root.join("docs/superpowers/plans");
+        fs::create_dir_all(&specs).unwrap();
+        fs::create_dir_all(&plans).unwrap();
+        fs::write(specs.join("2026-05-01-alpha-design.md"), "# Alpha").unwrap();
+        fs::write(specs.join("2026-05-10-beta-design.md"), "# Beta").unwrap();
+        fs::write(plans.join("2026-05-05-gamma.md"), "# Gamma").unwrap();
+        fs::write(specs.join("notes.txt"), "ignore").unwrap();
+
+        let listing = list(&root);
+        assert!(listing.available);
+        assert_eq!(listing.specs.len(), 2);
+        assert_eq!(listing.plans.len(), 1);
+        assert_eq!(listing.specs[0].date.as_deref(), Some("2026-05-10"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_folder_unavailable() {
+        let listing = list(&unique_tmp("helm-sp-missing"));
+        assert!(!listing.available);
+        assert!(listing.specs.is_empty());
+        assert!(listing.plans.is_empty());
+    }
+
+    #[test]
+    fn read_rejects_traversal_and_non_md() {
+        let tmp = std::env::temp_dir();
+        assert!(read(&tmp, "docs/superpowers/../secret.md").is_err());
+        assert!(read(&tmp, "docs/superpowers/specs/x.txt").is_err());
+        assert!(read(&tmp, "README.md").is_err());
+    }
+
+    #[test]
+    fn read_returns_content() {
+        let root = unique_tmp("helm-sp-read");
+        let specs = root.join("docs/superpowers/specs");
+        fs::create_dir_all(&specs).unwrap();
+        fs::write(specs.join("2026-01-01-x-design.md"), "# Hi").unwrap();
+        let text = read(&root, "docs/superpowers/specs/2026-01-01-x-design.md").unwrap();
+        assert_eq!(text, "# Hi");
+        let _ = fs::remove_dir_all(&root);
     }
 }
