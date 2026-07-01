@@ -13,3 +13,4 @@ pub mod remote;
 pub mod ngrok_api;
 pub mod web_push;
 pub mod hook_bridge;
+pub mod superpowers;
