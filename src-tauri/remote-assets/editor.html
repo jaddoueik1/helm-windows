@@ -31,6 +31,21 @@
   .tab .x:hover{opacity:1;color:#f5726e}
   #editor{flex:1;min-height:0}
   @media(max-width:640px){ #side{width:180px} }
+  .ov{position:fixed;inset:0;z-index:50;background:#0007;display:none;justify-content:center;align-items:flex-start}
+  .ov.show{display:flex}
+  .ov-box{margin-top:60px;width:560px;max-width:92vw;max-height:70vh;background:var(--panel);border:1px solid var(--stroke);border-radius:10px;box-shadow:0 16px 48px #000a;display:flex;flex-direction:column;overflow:hidden}
+  .ov-input{background:var(--bg);color:var(--text);border:0;border-bottom:1px solid var(--stroke);padding:10px 12px;font-size:14px;outline:none}
+  .ov-list{overflow:auto;padding:4px 0}
+  .ov-item{padding:5px 12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ov-item .dim{color:var(--muted)}
+  .ov-item.sel,.ov-item:hover{background:#ffffff14}
+  .ov-note{color:var(--muted);font-size:11px;padding:5px 12px;border-top:1px solid var(--stroke)}
+  .ov-row{display:flex;align-items:center;gap:10px;padding:6px 12px;border-bottom:1px solid var(--stroke)}
+  .ov-row label{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;cursor:pointer}
+  .sr-file{padding:5px 12px;color:var(--accent);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:sticky;top:0;background:var(--panel)}
+  .sr-match{display:flex;gap:8px;padding:3px 12px 3px 20px;cursor:pointer;white-space:pre;overflow:hidden}
+  .sr-match:hover{background:#ffffff14}
+  .sr-ln{color:var(--muted);min-width:38px;text-align:right}
 </style></head>
 <body>
   <div id="side">
@@ -60,6 +75,21 @@
     <div id="tabs"></div>
     <div id="editor"></div>
   </div>
+  <div id="qo" class="ov"><div class="ov-box">
+    <input id="qo-in" class="ov-input" placeholder="Go to file…" spellcheck="false" autocomplete="off">
+    <div id="qo-list" class="ov-list"></div>
+    <div id="qo-note" class="ov-note"></div>
+  </div></div>
+  <div id="sr" class="ov"><div class="ov-box">
+    <input id="sr-in" class="ov-input" placeholder="Search project…" spellcheck="false" autocomplete="off">
+    <div class="ov-row">
+      <label><input type="checkbox" id="sr-ci"> Case-insensitive</label>
+      <label><input type="checkbox" id="sr-rx"> Regex</label>
+      <span id="sr-status" style="margin-left:auto;color:var(--muted);font-size:12px"></span>
+    </div>
+    <div id="sr-list" class="ov-list"></div>
+    <div id="sr-note" class="ov-note"></div>
+  </div></div>
 <script src="/vs/loader.js"></script>
 <script>
   let token=(location.hash.length>1)?decodeURIComponent(location.hash.slice(1)).trim():(localStorage.getItem('helm_token')||'');
@@ -136,7 +166,7 @@
     });
     if(!entries.length && depth===0) container.textContent='(empty)';
   }
-  async function refreshTree(){ await renderDir('', 0, document.getElementById('tree')); }
+  async function refreshTree(){ fileListCache=null; await renderDir('', 0, document.getElementById('tree')); }
 
   function renameEntry(e){ const nn=prompt('Rename to', e.name); if(!nn||!nn.trim()||nn===e.name) return; const par=parentOf(e.path); const to=par?par+'/'+nn.trim():nn.trim(); fileOp('/api/file/rename',{from:e.path,to:to}); }
   function deleteEntry(e){ if(confirm('Delete '+e.name+'? This cannot be undone.')) fileOp('/api/file/delete',{path:e.path}); }
@@ -237,7 +267,131 @@
   document.getElementById('s-theme').onchange=function(e){ settings.theme=THEMES.indexOf(e.target.value)>=0?e.target.value:'vs-dark'; saveSettings(); applySettings(); };
   document.getElementById('s-autosave').onchange=function(e){ settings.autosave=e.target.checked; saveSettings(); };
 
-  window.addEventListener('keydown', function(e){ if((e.metaKey||e.ctrlKey) && (e.key==='s'||e.key==='S')){ e.preventDefault(); saveActive(); } });
+  // ---- Overlays: quick-open (Cmd/Ctrl+P) + project search (Cmd/Ctrl+Shift+F) ----
+  function closeOverlays(){ document.getElementById('qo').classList.remove('show'); document.getElementById('sr').classList.remove('show'); if(editor) editor.focus(); }
+  async function openAt(path, line){
+    await openFile(path, {lineNumber:line, column:1});
+    if(editor && active>=0 && tabs[active].path===path){
+      const pos={lineNumber:line, column:1};
+      editor.setPosition(pos); editor.revealLineInCenter(line); editor.focus(); tabs[active].cursor=pos;
+    }
+  }
+
+  let fileListCache=null, qoItems=[], qoSel=0;
+  async function ensureFileList(){
+    if(fileListCache) return fileListCache;
+    const r=await api('/api/file/list-all?projectId='+encodeURIComponent(pid));
+    let j={}; try{ j=await r.json(); }catch(_){}
+    fileListCache={ paths: Array.isArray(j.paths)?j.paths:[], truncated: !!j.truncated };
+    return fileListCache;
+  }
+  function fuzzyScore(q, s){
+    if(!q) return [true, 0];
+    let qi=0, first=-1, last=-1, gaps=0, prev=-1;
+    for(let i=0;i<s.length && qi<q.length;i++){
+      if(s.charCodeAt(i)===q.charCodeAt(qi)){
+        if(first<0) first=i;
+        if(prev>=0 && i!==prev+1) gaps++;
+        prev=i; last=i; qi++;
+      }
+    }
+    if(qi<q.length) return [false, 0];
+    return [true, (last-first) + gaps*2 + first];
+  }
+  function qoRender(){
+    const list=document.getElementById('qo-list'); list.innerHTML='';
+    qoItems.forEach(function(it, i){
+      const d=document.createElement('div'); d.className='ov-item'+(i===qoSel?' sel':'');
+      const b=document.createElement('span'); b.textContent=baseName(it.path); d.appendChild(b);
+      const par=parentOf(it.path);
+      if(par){ const p=document.createElement('span'); p.className='dim'; p.textContent='  '+par; d.appendChild(p); }
+      d.onclick=function(){ qoPick(i); };
+      list.appendChild(d);
+    });
+    const sel=list.children[qoSel]; if(sel) sel.scrollIntoView({block:'nearest'});
+  }
+  function qoFilter(){
+    const q=document.getElementById('qo-in').value.trim().toLowerCase();
+    const paths=(fileListCache&&fileListCache.paths)||[];
+    const scored=[];
+    for(let i=0;i<paths.length;i++){
+      const res=fuzzyScore(q, paths[i].toLowerCase());
+      if(res[0]) scored.push({path:paths[i], score:res[1]});
+      if(!q && scored.length>=200) break;
+    }
+    scored.sort(function(a,b){ return a.score-b.score || a.path.length-b.path.length; });
+    qoItems=scored.slice(0,200); qoSel=0; qoRender();
+    document.getElementById('qo-note').textContent=(fileListCache&&fileListCache.truncated)?'Showing first 20000 files (list truncated).':'';
+  }
+  async function qoPick(i){ const it=qoItems[i]; if(!it) return; closeOverlays(); await openFile(it.path); }
+  async function openQuickOpen(){
+    closeOverlays();
+    document.getElementById('qo').classList.add('show');
+    const inp=document.getElementById('qo-in'); inp.value=''; document.getElementById('qo-list').innerHTML=''; document.getElementById('qo-note').textContent='';
+    inp.focus();
+    await ensureFileList(); qoFilter();
+  }
+  document.getElementById('qo').onclick=function(e){ if(e.target===this) closeOverlays(); };
+  document.getElementById('qo-in').oninput=qoFilter;
+  document.getElementById('qo-in').onkeydown=function(e){
+    if(e.key==='ArrowDown'){ e.preventDefault(); if(qoSel<qoItems.length-1){ qoSel++; qoRender(); } }
+    else if(e.key==='ArrowUp'){ e.preventDefault(); if(qoSel>0){ qoSel--; qoRender(); } }
+    else if(e.key==='Enter'){ e.preventDefault(); qoPick(qoSel); }
+    else if(e.key==='Escape'){ e.preventDefault(); closeOverlays(); }
+  };
+
+  let srTimer=null, srSeq=0;
+  function srRender(matches, truncated){
+    const list=document.getElementById('sr-list'); list.innerHTML='';
+    const note=document.getElementById('sr-note');
+    if(!matches.length){ note.textContent='No matches.'; return; }
+    let curFile=null;
+    matches.forEach(function(m){
+      if(m.path!==curFile){ curFile=m.path; const fh=document.createElement('div'); fh.className='sr-file'; fh.textContent=m.path; list.appendChild(fh); }
+      const row=document.createElement('div'); row.className='sr-match';
+      const ln=document.createElement('span'); ln.className='sr-ln'; ln.textContent=m.line;
+      const tx=document.createElement('span'); tx.textContent=(m.text||'').slice(0,400);
+      row.appendChild(ln); row.appendChild(tx);
+      row.onclick=function(){ closeOverlays(); openAt(m.path, m.line); };
+      list.appendChild(row);
+    });
+    note.textContent=truncated?'Showing first 1000 matches (truncated).':(matches.length+(matches.length===1?' match':' matches'));
+  }
+  async function runSearch(){
+    const q=document.getElementById('sr-in').value;
+    const list=document.getElementById('sr-list'), note=document.getElementById('sr-note'), status=document.getElementById('sr-status');
+    if(!q){ list.innerHTML=''; note.textContent=''; status.textContent=''; return; }
+    const ci=document.getElementById('sr-ci').checked, rx=document.getElementById('sr-rx').checked;
+    const seq=++srSeq; status.textContent='Searching…';
+    const res=await fileOp('/api/file/search',{query:q, caseInsensitive:ci, regex:rx}, true);
+    if(seq!==srSeq) return;
+    status.textContent='';
+    srRender((res&&Array.isArray(res.matches))?res.matches:[], !!(res&&res.truncated));
+  }
+  function srSchedule(){ if(srTimer) clearTimeout(srTimer); srTimer=setTimeout(runSearch, 250); }
+  function openSearch(){
+    closeOverlays();
+    document.getElementById('sr').classList.add('show');
+    const inp=document.getElementById('sr-in');
+    const seed=(editor&&editor.getModel()&&editor.getSelection())?editor.getModel().getValueInRange(editor.getSelection()):'';
+    if(seed && seed.length<=100 && seed.indexOf(String.fromCharCode(10))<0) inp.value=seed;
+    document.getElementById('sr-list').innerHTML=''; document.getElementById('sr-note').textContent=''; document.getElementById('sr-status').textContent='';
+    inp.focus(); inp.select();
+    if(inp.value) runSearch();
+  }
+  document.getElementById('sr').onclick=function(e){ if(e.target===this) closeOverlays(); };
+  document.getElementById('sr-in').oninput=srSchedule;
+  document.getElementById('sr-in').onkeydown=function(e){ if(e.key==='Enter'){ e.preventDefault(); runSearch(); } else if(e.key==='Escape'){ e.preventDefault(); closeOverlays(); } };
+  document.getElementById('sr-ci').onchange=runSearch;
+  document.getElementById('sr-rx').onchange=runSearch;
+
+  window.addEventListener('keydown', function(e){
+    const mod=e.metaKey||e.ctrlKey;
+    if(mod && !e.shiftKey && (e.key==='s'||e.key==='S')){ e.preventDefault(); saveActive(); }
+    else if(mod && !e.shiftKey && (e.key==='p'||e.key==='P')){ e.preventDefault(); openQuickOpen(); }
+    else if(mod && e.shiftKey && (e.key==='f'||e.key==='F')){ e.preventDefault(); openSearch(); }
+    else if(e.key==='Escape'){ closeOverlays(); }
+  });
 
   window.MonacoEnvironment={ getWorkerUrl:function(){ return '/vs/base/worker/workerMain.js'; } };
   require.config({ paths:{ vs:'/vs' } });
