@@ -49,6 +49,8 @@
   #preview{flex:1;min-height:0;overflow:auto;display:none;align-items:flex-start;justify-content:center;background:var(--bg);padding:16px}
   #preview.show{display:flex}
   #preview img{max-width:100%;height:auto;background:#fff2;border:1px solid var(--stroke)}
+  #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:80vw;background:#000c;color:var(--text);border:1px solid var(--stroke);border-radius:8px;padding:8px 14px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #toast.show{opacity:1}
 </style></head>
 <body>
   <div id="side">
@@ -70,6 +72,7 @@
           <option value="hc-black">High contrast</option>
         </select></label>
       <label><input type="checkbox" id="s-autosave"> Autosave</label>
+      <label><input type="checkbox" id="s-formatsave"> Format on save</label>
     </div>
     <div id="tree">Loading…</div>
   </div>
@@ -94,6 +97,7 @@
     <div id="sr-list" class="ov-list"></div>
     <div id="sr-note" class="ov-note"></div>
   </div></div>
+  <div id="toast"></div>
 <script src="/vs/loader.js"></script>
 <script>
   let token=(location.hash.length>1)?decodeURIComponent(location.hash.slice(1)).trim():(localStorage.getItem('helm_token')||'');
@@ -106,7 +110,7 @@
   function loadSettings(){
     let s={}; try{ s=JSON.parse(localStorage.getItem('helm.editor.settings')||'{}')||{}; }catch(_){}
     return {
-      wrap: !!s.wrap, minimap: !!s.minimap, autosave: !!s.autosave,
+      wrap: !!s.wrap, minimap: !!s.minimap, autosave: !!s.autosave, formatOnSave: !!s.formatOnSave,
       fontSize: Math.min(32, Math.max(8, parseInt(s.fontSize,10)||13)),
       theme: THEMES.indexOf(s.theme)>=0 ? s.theme : 'vs-dark'
     };
@@ -225,6 +229,23 @@
     }
   }
 
+  let toastTimer=null;
+  function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); if(toastTimer) clearTimeout(toastTimer); toastTimer=setTimeout(function(){ t.classList.remove('show'); }, 2600); }
+  const noticed={};
+  function notifyOnce(key,msg){ if(noticed[key]) return; noticed[key]=true; toast(msg); }
+  function isNoFormatter(m){ m=m||''; return m.indexOf('no formatter')>=0 || m.indexOf('not available')>=0; }
+  function applyFormatted(text){
+    const model=editor.getModel(); if(!model) return;
+    if(model.getValue()===text) return;
+    editor.executeEdits('format', [{ range: model.getFullModelRange(), text: text }]);
+    editor.pushUndoStop();
+  }
+  async function formatActive(){
+    if(active<0) return; const tab=tabs[active]; if(tab.image||tab.readOnly) return;
+    const res=await fileOp('/api/file/format',{ path:tab.path, content:tab.model.getValue() }, true);
+    if(res&&res.ok){ applyFormatted(res.formatted); }
+    else if(res){ if(isNoFormatter(res.stderr)){ toast('No formatter available for this file type.'); } else { alert('Format failed: '+((res.stderr)||'error')); } }
+  }
   let autosaveTimer=null;
   function scheduleAutosave(){ if(autosaveTimer) clearTimeout(autosaveTimer); autosaveTimer=setTimeout(function(){ if(settings.autosave) saveActive(); }, 1000); }
   function onModelChange(){ renderTabs(); if(settings.autosave) scheduleAutosave(); }
@@ -257,6 +278,11 @@
     if(active<0) return; const tab=tabs[active];
     if(tab.image) return;
     if(tab.readOnly){ toast('This file is read-only (exceeds the edit size limit).'); return; }
+    if(settings.formatOnSave){
+      const fr=await fileOp('/api/file/format',{ path:tab.path, content:tab.model.getValue() }, true);
+      if(fr&&fr.ok){ applyFormatted(fr.formatted); }
+      else if(fr){ if(isNoFormatter(fr.stderr)){ notifyOnce('fmt-'+extOf(tab.path), 'No formatter for this file type — saved without formatting.'); } else { toast('Format failed — saved unformatted.'); } }
+    }
     const val=tab.model.getValue();
     if(liveSession){
       const cur=await readFile(tab.path);
@@ -296,6 +322,7 @@
     document.getElementById('s-font').value=settings.fontSize;
     document.getElementById('s-theme').value=settings.theme;
     document.getElementById('s-autosave').checked=settings.autosave;
+    document.getElementById('s-formatsave').checked=settings.formatOnSave;
   }
   document.getElementById('b-settings').onclick=function(){ const p=document.getElementById('settings'); const showing=p.classList.toggle('show'); if(showing) syncSettingsUI(); };
   document.getElementById('s-wrap').onchange=function(e){ settings.wrap=e.target.checked; saveSettings(); applySettings(); };
@@ -303,6 +330,7 @@
   document.getElementById('s-font').onchange=function(e){ settings.fontSize=Math.min(32,Math.max(8,parseInt(e.target.value,10)||13)); e.target.value=settings.fontSize; saveSettings(); applySettings(); };
   document.getElementById('s-theme').onchange=function(e){ settings.theme=THEMES.indexOf(e.target.value)>=0?e.target.value:'vs-dark'; saveSettings(); applySettings(); };
   document.getElementById('s-autosave').onchange=function(e){ settings.autosave=e.target.checked; saveSettings(); };
+  document.getElementById('s-formatsave').onchange=function(e){ settings.formatOnSave=e.target.checked; saveSettings(); };
 
   // ---- Overlays: quick-open (Cmd/Ctrl+P) + project search (Cmd/Ctrl+Shift+F) ----
   function closeOverlays(){ document.getElementById('qo').classList.remove('show'); document.getElementById('sr').classList.remove('show'); if(editor) editor.focus(); }
@@ -447,6 +475,7 @@
       minimap:{enabled:settings.minimap}, wordWrap: settings.wrap?'on':'off', fontSize: settings.fontSize
     });
     editor.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.KeyS, saveActive);
+    editor.addAction({ id:'helm.format', label:'Format Document', keybindings:[monaco.KeyMod.Shift|monaco.KeyMod.Alt|monaco.KeyCode.KeyF], contextMenuGroupId:'1_modification', run: formatActive });
     editor.onDidChangeCursorPosition(function(){ if(active>=0){ const pos=editor.getPosition(); tabs[active].cursor={lineNumber:pos.lineNumber, column:pos.column}; persistTabs(); } });
     boot();
   });
