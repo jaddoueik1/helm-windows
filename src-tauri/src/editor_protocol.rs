@@ -101,6 +101,33 @@ pub fn handle_editor_request(app: &AppHandle, req: &Request<Vec<u8>>) -> Respons
             r.stderr = crate::remote_server::sanitize_paths(&r.stderr, &root);
             resp(200, "application/json", serde_json::to_vec(&r).unwrap_or_default())
         }
+        "/api/file/list-all" => {
+            let Some((root, rt)) = resolve(app, &q("projectId")) else { return resp(404, "application/json", b"{}".to_vec()); };
+            let r = crate::file_service::list_all(&root, &rt);
+            resp(200, "application/json", serde_json::to_vec(&r).unwrap_or_default())
+        }
+        "/api/file/read-bytes" => {
+            let Some((root, rt)) = resolve(app, &q("projectId")) else { return resp(404, "application/json", br#"{"ok":false,"stderr":"unknown project"}"#.to_vec()); };
+            let mut r = crate::file_service::read_bytes(&root, &q("path"), &rt);
+            r.stderr = crate::remote_server::sanitize_paths(&r.stderr, &root);
+            resp(200, "application/json", serde_json::to_vec(&r).unwrap_or_default())
+        }
+        "/api/file/search" => {
+            let body: serde_json::Value = serde_json::from_slice(req.body()).unwrap_or(serde_json::Value::Null);
+            let bs = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let bb = |k: &str| body.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+            let Some((root, rt)) = resolve(app, &bs("projectId")) else { return resp(404, "application/json", b"{}".to_vec()); };
+            let r = crate::file_service::search(&root, &bs("query"), bb("regex"), bb("caseInsensitive"), &rt);
+            resp(200, "application/json", serde_json::to_vec(&r).unwrap_or_default())
+        }
+        "/api/file/format" => {
+            let body: serde_json::Value = serde_json::from_slice(req.body()).unwrap_or(serde_json::Value::Null);
+            let bs = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let Some((root, rt)) = resolve(app, &bs("projectId")) else { return resp(404, "application/json", br#"{"ok":false,"stderr":"unknown project"}"#.to_vec()); };
+            let mut r = crate::file_service::format(&root, &bs("path"), &bs("content"), &rt);
+            r.stderr = crate::remote_server::sanitize_paths(&r.stderr, &root);
+            resp(200, "application/json", serde_json::to_vec(&r).unwrap_or_default())
+        }
         _ => resp(404, "text/plain", b"not found".to_vec()),
     }
 }
