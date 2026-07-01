@@ -179,7 +179,11 @@
   async function refreshTree(){ fileListCache=null; await renderDir('', 0, document.getElementById('tree')); }
 
   function renameEntry(e){ const nn=prompt('Rename to', e.name); if(!nn||!nn.trim()||nn===e.name) return; const par=parentOf(e.path); const to=par?par+'/'+nn.trim():nn.trim(); fileOp('/api/file/rename',{from:e.path,to:to}); }
-  function deleteEntry(e){ if(confirm('Delete '+e.name+'? This cannot be undone.')) fileOp('/api/file/delete',{path:e.path}); }
+  async function deleteEntry(e){
+    if(!confirm('Move '+e.name+' to Trash?')) return;
+    const res=await fileOp('/api/file/delete',{path:e.path});
+    if(res&&res.ok&&res.trashed===false) toast('Deleted permanently (no Recycle Bin for this location).');
+  }
 
   function renderTabs(){
     const t=document.getElementById('tabs'); t.innerHTML='';
