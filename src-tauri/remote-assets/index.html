@@ -82,6 +82,40 @@
       .dl.da{color:var(--green);background:rgba(76,204,117,.10);}
       .dl.dd{color:#f5726e;background:rgba(245,90,90,.10);}
       .dl.dh{color:var(--accent);}
+      #sp-screen{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:26;overflow:hidden;}
+      #sp-screen header{position:sticky;top:0;}
+      #sp-body{flex:1;overflow:hidden;}
+      .sp-wrap{display:flex;height:100%;}
+      .sp-list{width:280px;flex:none;overflow:auto;border-right:1px solid var(--stroke);}
+      .sp-view{flex:1;overflow:auto;padding:16px 18px;}
+      .sp-h{padding:12px 12px 4px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--text2);}
+      .sp-row{padding:8px 12px;border-left:2px solid transparent;cursor:pointer;}
+      .sp-row:hover{background:rgba(255,255,255,.04);}
+      .sp-row.sel{border-left-color:var(--accent);background:rgba(120,102,245,.10);}
+      .sp-t{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+      .sp-m{font-size:11px;color:var(--text2);margin-top:2px;}
+      .sp-empty{color:var(--text2);font-size:13px;padding:24px;text-align:center;}
+      .sp-back{display:none;margin-bottom:10px;}
+      .markdown-body{color:var(--text);font-size:14px;line-height:1.65;}
+      .markdown-body h1,.markdown-body h2,.markdown-body h3{line-height:1.25;font-weight:650;margin:1.1em 0 .5em;}
+      .markdown-body h1{font-size:1.6em;border-bottom:1px solid var(--stroke);padding-bottom:.2em;}
+      .markdown-body h2{font-size:1.3em;border-bottom:1px solid var(--stroke);padding-bottom:.15em;}
+      .markdown-body h3{font-size:1.1em;}
+      .markdown-body a{color:var(--accent);}
+      .markdown-body code{background:var(--surface);padding:.12em .35em;border-radius:5px;font:12px ui-monospace,monospace;}
+      .markdown-body pre{background:var(--surface);padding:12px;border-radius:8px;overflow:auto;border:1px solid var(--stroke);}
+      .markdown-body pre code{background:none;padding:0;}
+      .markdown-body table{border-collapse:collapse;margin:1em 0;display:block;overflow:auto;}
+      .markdown-body th,.markdown-body td{border:1px solid var(--stroke);padding:6px 9px;text-align:left;}
+      .markdown-body blockquote{margin:1em 0;padding:.2em 1em;border-left:3px solid var(--accent);color:var(--text2);}
+      .markdown-body ul,.markdown-body ol{padding-left:1.4em;}
+      @media(max-width:719px){
+        .sp-list{width:100%;border-right:none;}
+        .sp-view{display:none;}
+        .sp-wrap.sp-reading .sp-list{display:none;}
+        .sp-wrap.sp-reading .sp-view{display:block;}
+        .sp-wrap.sp-reading .sp-back{display:inline-block;}
+      }
 </style></head><body>
 
 <div id="app">
@@ -134,6 +168,13 @@
       <header><button class="soft" onclick="closeDiff()">‹ Back</button>
         <span id="git-diff-title" class="grow"></span></header>
       <div id="git-diff-body"></div>
+    </div>
+
+    <div id="sp-screen">
+      <header><button class="soft" onclick="closeSuperpowers()">‹ Back</button>
+        <span id="sp-title" class="grow"></span>
+        <button class="soft" onclick="spLoad()">↻</button></header>
+      <div id="sp-body"></div>
     </div>
 
 <script>
@@ -240,6 +281,7 @@ function render(s){
       acts.appendChild(mk('Remove','danger tiny',()=>removeProject(p.id,p.name)));
           acts.appendChild(mk('Source Control','soft',()=>openGit(p.id,p.name,(running[p.id]||[]).length)));
           acts.appendChild(mk('Editor','soft',()=>openEditor(p.id)));
+          acts.appendChild(mk('Superpowers','soft',()=>openSuperpowers(p.id,p.name)));
       c.appendChild(acts); el.appendChild(c);
     });
     if(!sp.projects.length){ const e=document.createElement('p'); e.className='muted'; e.style.margin='0 2px 8px';
@@ -265,6 +307,61 @@ function post(path,obj){ return api(path,{method:'POST',headers:{'Content-Type':
       return j;
     }
     function pidq(extra){ return '?projectId='+encodeURIComponent(gitPid)+(extra||''); }
+
+    // ---- Superpowers (specs & plans viewer; synced across both PWAs) ----
+    let spPid=null, spLibs=false;
+    function openSuperpowers(pid,name){ spPid=pid;
+      document.getElementById('sp-title').textContent=name||'Superpowers';
+      document.getElementById('sp-screen').style.display='flex'; spLoad(); }
+    function closeSuperpowers(){ document.getElementById('sp-screen').style.display='none'; }
+    function spLoadScript(src){ return new Promise(function(res,rej){ var s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=rej; document.head.appendChild(s); }); }
+    function spEnsureLibs(){ if(spLibs) return Promise.resolve();
+      var css=document.createElement('link'); css.rel='stylesheet'; css.href='/superpowers/highlight.css'; document.head.appendChild(css);
+      return spLoadScript('/superpowers/marked.js').then(function(){ return spLoadScript('/superpowers/highlight.js'); }).then(function(){ spLibs=true; }); }
+    async function spLoad(){
+      var body=document.getElementById('sp-body'); body.innerHTML='<div class="sp-empty">Loading…</div>';
+      try{ await spEnsureLibs(); }catch(e){}
+      var listing={available:false,specs:[],plans:[]};
+      try{ listing=await (await api('/api/superpowers/list?projectId='+encodeURIComponent(spPid))).json(); }catch(e){}
+      if(!listing.available){ body.innerHTML='<div class="sp-empty">No specs or plans in docs/superpowers/.</div>'; return; }
+      body.innerHTML='';
+      var wrap=document.createElement('div'); wrap.className='sp-wrap';
+      var list=document.createElement('div'); list.className='sp-list';
+      var view=document.createElement('div'); view.className='sp-view';
+      view.innerHTML='<div class="sp-empty">Select a document.</div>';
+      spGroup(list,'Specs',listing.specs||[],view,wrap);
+      spGroup(list,'Plans',listing.plans||[],view,wrap);
+      wrap.appendChild(list); wrap.appendChild(view); body.appendChild(wrap);
+      var first=(listing.specs&&listing.specs[0])||(listing.plans&&listing.plans[0]);
+      if(first) spOpen(first,view,wrap);
+    }
+    function spGroup(list,title,docs,view,wrap){
+      if(!docs.length) return;
+      var h=document.createElement('div'); h.className='sp-h'; h.textContent=title+' ('+docs.length+')'; list.appendChild(h);
+      docs.forEach(function(d){
+        var row=document.createElement('div'); row.className='sp-row'; row.dataset.rel=d.rel_path;
+        var t=document.createElement('div'); t.className='sp-t'; t.textContent=d.title;
+        var m=document.createElement('div'); m.className='sp-m'; m.textContent=(d.date||'—')+' · '+spSize(d.size_bytes);
+        row.appendChild(t); row.appendChild(m); row.onclick=function(){ spOpen(d,view,wrap); }; list.appendChild(row);
+      });
+    }
+    async function spOpen(d,view,wrap){
+      var rows=wrap.querySelectorAll('.sp-row');
+      for(var i=0;i<rows.length;i++){ rows[i].classList.toggle('sel', rows[i].dataset.rel===d.rel_path); }
+      wrap.classList.add('sp-reading');
+      view.innerHTML='<button class="sp-back soft" onclick="spBack()">‹ List</button><div class="sp-md markdown-body"></div>';
+      var md_el=view.querySelector('.sp-md'); md_el.innerHTML='<div class="sp-empty">Loading…</div>';
+      var md='';
+      try{ var j=await (await api('/api/superpowers/read?projectId='+encodeURIComponent(spPid)+'&path='+encodeURIComponent(d.rel_path))).json();
+           if(j.error){ md_el.innerHTML='<div class="sp-empty">'+j.error+'</div>'; return; } md=j.content||''; }
+      catch(e){ md_el.innerHTML='<div class="sp-empty">Could not open document.</div>'; return; }
+      try{ md_el.innerHTML=window.marked?window.marked.parse(md,{gfm:true,breaks:false}):md;
+           if(window.hljs){ var cs=md_el.querySelectorAll('pre code'); for(var k=0;k<cs.length;k++){ try{ window.hljs.highlightElement(cs[k]); }catch(e){} } }
+           view.scrollTop=0; }
+      catch(e){ md_el.textContent=String(e); }
+    }
+    function spBack(){ var wrap=document.querySelector('#sp-body .sp-wrap'); if(wrap) wrap.classList.remove('sp-reading'); }
+    function spSize(b){ b=b||0; if(b>=1048576) return (b/1048576).toFixed(1)+' MB'; if(b>=1024) return Math.round(b/1024)+' KB'; return b+' B'; }
 
     async function gitRefreshAll(){
       document.getElementById('git-title').textContent=gitName;
