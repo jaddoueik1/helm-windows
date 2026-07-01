@@ -46,6 +46,9 @@
   .sr-match{display:flex;gap:8px;padding:3px 12px 3px 20px;cursor:pointer;white-space:pre;overflow:hidden}
   .sr-match:hover{background:#ffffff14}
   .sr-ln{color:var(--muted);min-width:38px;text-align:right}
+  #preview{flex:1;min-height:0;overflow:auto;display:none;align-items:flex-start;justify-content:center;background:var(--bg);padding:16px}
+  #preview.show{display:flex}
+  #preview img{max-width:100%;height:auto;background:#fff2;border:1px solid var(--stroke)}
 </style></head>
 <body>
   <div id="side">
@@ -74,6 +77,7 @@
     <div id="warn"></div>
     <div id="tabs"></div>
     <div id="editor"></div>
+    <div id="preview"></div>
   </div>
   <div id="qo" class="ov"><div class="ov-box">
     <input id="qo-in" class="ov-input" placeholder="Go to file…" spellcheck="false" autocomplete="off">
@@ -141,6 +145,8 @@
     vue:'html',svelte:'html',lua:'lua',r:'r',dart:'dart',scala:'scala',pl:'perl'};
   function langOf(path){ const i=path.lastIndexOf('.'); const e=(i>=0?path.slice(i+1):path).toLowerCase(); return LANGS[e]||'plaintext'; }
   function baseName(p){ const i=p.lastIndexOf('/'); return i>=0?p.slice(i+1):p; }
+  function extOf(p){ const i=p.lastIndexOf('.'); return (i>=0?p.slice(i+1):'').toLowerCase(); }
+  const IMG_EXTS=['png','jpg','jpeg','gif','webp','svg','bmp','ico'];
   function parentOf(p){ const i=p.lastIndexOf('/'); return i>=0?p.slice(0,i):''; }
 
   function api(p,opts){ opts=opts||{}; opts.headers=Object.assign({'x-helm-token':token,'ngrok-skip-browser-warning':'true'},opts.headers||{}); return fetch(p,opts); }
@@ -175,28 +181,48 @@
     const t=document.getElementById('tabs'); t.innerHTML='';
     tabs.forEach(function(tab,i){
       const d=document.createElement('div'); d.className='tab'+(i===active?' active':'');
-      const dirty=tab.model.getValue()!==tab.saved;
-      d.textContent=(dirty?'● ':'')+baseName(tab.path); d.title=tab.path; d.onclick=function(){ activate(i); };
+      const dirty=tab.model && tab.model.getValue()!==tab.saved;
+      const hint=tab.image?'🖼 ':(tab.readOnly?'🔒 ':'');
+      d.textContent=(dirty?'● ':'')+hint+baseName(tab.path);
+      d.title=tab.path+(tab.readOnly?' (read-only: exceeds the edit size limit)':'');
+      d.onclick=function(){ activate(i); };
       const x=document.createElement('span'); x.className='x'; x.textContent='×'; x.onclick=function(ev){ ev.stopPropagation(); closeTab(i); };
       d.appendChild(x); t.appendChild(d);
     });
   }
   function activate(i){
-    active=i;
-    if(editor){
-      const c=tabs[i].cursor;
-      editor.setModel(tabs[i].model);
-      if(c){ editor.setPosition(c); editor.revealPositionInCenter(c); }
-      editor.focus();
+    active=i; const tab=tabs[i];
+    const prev=document.getElementById('preview'), ed=document.getElementById('editor');
+    if(tab.image){
+      prev.innerHTML=''; const img=document.createElement('img'); img.src=tab.image; prev.appendChild(img);
+      prev.classList.add('show'); ed.style.display='none';
+    } else {
+      prev.classList.remove('show'); prev.innerHTML=''; ed.style.display='';
+      if(editor){
+        editor.setModel(tab.model);
+        editor.updateOptions({ readOnly: !!tab.readOnly });
+        const c=tab.cursor;
+        if(c){ editor.setPosition(c); editor.revealPositionInCenter(c); }
+        editor.focus();
+      }
     }
     renderTabs(); persistTabs();
   }
   function closeTab(i){
-    const tab=tabs[i]; if(tab.model.getValue()!==tab.saved && !confirm('Discard unsaved changes to '+baseName(tab.path)+'?')) return;
-    tab.model.dispose(); tabs.splice(i,1);
+    const tab=tabs[i];
+    if(tab.model){
+      if(tab.model.getValue()!==tab.saved && !confirm('Discard unsaved changes to '+baseName(tab.path)+'?')) return;
+      tab.model.dispose();
+    }
+    tabs.splice(i,1);
     if(i<active) active--;
     if(active>=tabs.length) active=tabs.length-1;
-    if(tabs.length){ activate(Math.max(0,active)); } else { active=-1; if(editor) editor.setModel(null); renderTabs(); persistTabs(); }
+    if(tabs.length){ activate(Math.max(0,active)); }
+    else {
+      active=-1; if(editor) editor.setModel(null);
+      const prev=document.getElementById('preview'); prev.classList.remove('show'); prev.innerHTML=''; document.getElementById('editor').style.display='';
+      renderTabs(); persistTabs();
+    }
   }
 
   let autosaveTimer=null;
@@ -208,19 +234,30 @@
     const ex=tabs.findIndex(function(t){ return t.path===path; }); if(ex>=0){ activate(ex); return; }
     const r=await readFile(path);
     const again=tabs.findIndex(function(t){ return t.path===path; }); if(again>=0){ activate(again); return; }
-    if(r&&r.too_large){ if(!silent) alert('File is too large to edit.'); return; }
-    if(r&&r.binary){ if(!silent) alert('Binary file — cannot edit.'); return; }
+    if(r&&r.too_large){ if(!silent) alert('File is too large to open.'); return; }
+    if(r&&r.binary){ if(IMG_EXTS.indexOf(extOf(path))>=0){ await openImage(path, silent); } else if(!silent){ alert('Binary file — cannot edit.'); } return; }
     if(!r||!r.ok){ if(!silent) alert('Cannot open file: '+((r&&r.stderr)||'error')); return; }
     const uri=monaco.Uri.file('/'+path);
     const model=monaco.editor.getModel(uri) || monaco.editor.createModel(r.content, langOf(path), uri);
     model.onDidChangeContent(onModelChange);
-    tabs.push({ path:path, model:model, saved:r.content, mtime:r.mtime, cursor: restoreCursor||null });
+    tabs.push({ path:path, model:model, saved:r.content, mtime:r.mtime, cursor: restoreCursor||null, readOnly: !!r.read_only });
+    activate(tabs.length-1);
+    persistTabs();
+  }
+  async function openImage(path, silent){
+    const r=await api('/api/file/read-bytes?projectId='+encodeURIComponent(pid)+'&path='+encodeURIComponent(path));
+    let j={}; try{ j=await r.json(); }catch(_){}
+    if(!j.ok){ if(!silent) alert(j.too_large?'Image is too large to preview.':'Cannot preview this file.'); return; }
+    tabs.push({ path:path, image:'data:'+(j.mime||'application/octet-stream')+';base64,'+j.base64 });
     activate(tabs.length-1);
     persistTabs();
   }
 
   async function saveActive(){
-    if(active<0) return; const tab=tabs[active]; const val=tab.model.getValue();
+    if(active<0) return; const tab=tabs[active];
+    if(tab.image) return;
+    if(tab.readOnly){ toast('This file is read-only (exceeds the edit size limit).'); return; }
+    const val=tab.model.getValue();
     if(liveSession){
       const cur=await readFile(tab.path);
       if(cur&&cur.ok&&cur.mtime!==tab.mtime&&cur.content!==tab.saved){
