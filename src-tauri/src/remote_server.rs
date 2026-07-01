@@ -178,6 +178,10 @@ pub fn start(app: AppHandle, token: String, port: u16,
         .route("/api/file/create", post(api_file_create))
         .route("/api/file/rename", post(api_file_rename))
         .route("/api/file/delete", post(api_file_delete))
+        .route("/api/file/list-all", get(api_file_list_all))
+        .route("/api/file/read-bytes", get(api_file_read_bytes))
+        .route("/api/file/search", post(api_file_search))
+        .route("/api/file/format", post(api_file_format))
         .route("/vs/*path", get(vs_asset))
         .with_state(ctx);
 
@@ -499,6 +503,46 @@ async fn api_file_delete(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: B
     let rel = git_str(&v, "path").to_string();
     let san = path.clone();
     let mut r = tokio::task::spawn_blocking(move || crate::file_service::delete(&path, &rel, &rt)).await.unwrap_or_default();
+    r.stderr = sanitize_paths(&r.stderr, &san);
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_file_list_all(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = q.get("projectId").and_then(|id| resolve_git_path(&ctx, id)) else { return json(serde_json::json!({})); };
+    let r = tokio::task::spawn_blocking(move || crate::file_service::list_all(&path, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_file_read_bytes(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, rt)) = q.get("projectId").and_then(|id| resolve_git_path(&ctx, id)) else { return json(serde_json::json!({ "ok": false, "stderr": "unknown project" })); };
+    let rel = q.get("path").cloned().unwrap_or_default();
+    let san = path.clone();
+    let mut r = tokio::task::spawn_blocking(move || crate::file_service::read_bytes(&path, &rel, &rt)).await.unwrap_or_default();
+    r.stderr = sanitize_paths(&r.stderr, &san);
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_file_search(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let query = git_str(&v, "query").to_string();
+    let regex = v.get("regex").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let ci = v.get("caseInsensitive").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let r = tokio::task::spawn_blocking(move || crate::file_service::search(&path, &query, regex, ci, &rt)).await.unwrap_or_default();
+    json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_file_format(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let v = body_obj(&body);
+    let Some((path, rt)) = git_body_path(&ctx, &v) else { return git_no_project(); };
+    let rel = git_str(&v, "path").to_string();
+    let content = git_str(&v, "content").to_string();
+    let san = path.clone();
+    let mut r = tokio::task::spawn_blocking(move || crate::file_service::format(&path, &rel, &content, &rt)).await.unwrap_or_default();
     r.stderr = sanitize_paths(&r.stderr, &san);
     json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
 }
