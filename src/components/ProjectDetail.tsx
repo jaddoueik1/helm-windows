@@ -6,8 +6,9 @@ import { SourceControlPanel } from "./SourceControlPanel";
 import { HistoryView } from "./HistoryView";
 import { NewSessionSheet } from "./NewSessionSheet";
 import { UsageView } from "./UsageView";
+import { SuperpowersView } from "./SuperpowersView";
 
-type Tab = "terminal" | "conversation" | "diffs" | "history" | "usage" | "editor";
+type Tab = "terminal" | "conversation" | "diffs" | "history" | "usage" | "superpowers" | "editor";
 
 function editorOrigin(): string {
   return navigator.userAgent.includes("Windows") ? "http://helmeditor.localhost" : "helmeditor://localhost";
@@ -24,7 +25,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const sessionId = sessionByProject[projectId];
   if (!p) return null;
 
-  const tabs: Tab[] = ["terminal", "conversation", "diffs", "history", "usage", "editor"];
+  const tabs: Tab[] = ["terminal", "conversation", "diffs", "history", "usage", "superpowers", "editor"];
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 px-4 py-2 border-b border-white/10">
@@ -51,6 +52,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         {tab === "diffs" && <SourceControlPanel projectId={projectId} />}
         {tab === "history" && <HistoryView projectId={projectId} />}
         {tab === "usage" && <UsageView projectId={projectId} />}
+        {tab === "superpowers" && <SuperpowersView projectId={projectId} />}
         {(editorOpened || tab === "editor") && (
           <iframe
             title="editor"
