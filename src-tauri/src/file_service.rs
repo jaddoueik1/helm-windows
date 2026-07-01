@@ -539,6 +539,7 @@ fn wsl_filter(distro: &str, args: &[&str], stdin: &[u8]) -> Option<std::process:
 /// sandbox-validated path is passed only as the formatter's filename hint where it needs one.
 pub fn format(root: &str, rel: &str, content: &str, rt: &ClaudeRuntime) -> FileFormatResult {
     let Some(joined) = resolve_in_root(root, rel) else { return fmt_err("path escapes project root"); };
+    if content.len() > MAX_FILE_BYTES as usize { return fmt_err("file too large to format"); }
     let ext = ext_of(rel);
     let Some(argv) = formatter_argv(&ext, &joined) else {
         return fmt_err(&format!("no formatter for .{ext}"));
@@ -847,6 +848,16 @@ mod tests {
         // root + escape still refused
         assert!(!delete(&root, "/etc/passwd", &rt).ok);
         assert!(!delete(&root, "", &rt).ok);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn format_refuses_oversize_content() {
+        let root = tmp_root();
+        let big = "a".repeat(MAX_FILE_BYTES as usize + 1);
+        let r = format(&root, "a.rs", &big, &ClaudeRuntime::Native);
+        assert!(!r.ok);
+        assert!(r.stderr.contains("too large"), "stderr: {}", r.stderr);
         fs::remove_dir_all(&root).ok();
     }
 }
