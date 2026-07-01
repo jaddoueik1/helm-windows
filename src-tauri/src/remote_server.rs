@@ -189,6 +189,8 @@ pub fn start(app: AppHandle, token: String, port: u16,
         .route("/superpowers/marked.js", get(|| async { asset(SP_MARKED, "application/javascript") }))
         .route("/superpowers/highlight.js", get(|| async { asset(SP_HLJS, "application/javascript") }))
         .route("/superpowers/highlight.css", get(|| async { asset(SP_HLCSS, "text/css") }))
+        .route("/api/superpowers/list", get(api_superpowers_list))
+        .route("/api/superpowers/read", get(api_superpowers_read))
         .with_state(ctx);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -755,4 +757,25 @@ async fn api_git_init(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Byte
     let Some((path, rt)) = git_body_path(&ctx, &body_obj(&body)) else { return git_no_project(); };
     let r = tokio::task::spawn_blocking(move || crate::git_service::init_repo(&path, &rt)).await.unwrap_or_default();
     json(serde_json::to_value(r).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_superpowers_list(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, _)) = q.get("projectId").and_then(|id| resolve_git_path(&ctx, id)) else {
+        return json(serde_json::json!({ "available": false, "specs": [], "plans": [] }));
+    };
+    let listing = helm_core::superpowers::list(std::path::Path::new(&path));
+    json(serde_json::to_value(listing).unwrap_or(serde_json::Value::Null))
+}
+
+async fn api_superpowers_read(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if !header_ok(&ctx, &headers) { return unauth(); }
+    let Some((path, _)) = q.get("projectId").and_then(|id| resolve_git_path(&ctx, id)) else {
+        return json(serde_json::json!({ "error": "unknown project" }));
+    };
+    let rel = q.get("path").cloned().unwrap_or_default();
+    match helm_core::superpowers::read(std::path::Path::new(&path), &rel) {
+        Ok(text) => json(serde_json::json!({ "content": text })),
+        Err(e) => json(serde_json::json!({ "error": e })),
+    }
 }
