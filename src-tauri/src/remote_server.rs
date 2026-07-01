@@ -64,6 +64,7 @@ pub(crate) const EDITOR: &str = include_str!("../remote-assets/editor.html");
 const SP_MARKED: &str = include_str!("../remote-assets/marked.min.js");
 const SP_HLJS: &str = include_str!("../remote-assets/highlight.min.js");
 const SP_HLCSS: &str = include_str!("../remote-assets/github-dark.min.css");
+const SP_DOMPURIFY: &str = include_str!("../remote-assets/dompurify.min.js");
 
 fn asset(body: &'static str, ct: &'static str) -> Response {
     ([("content-type", ct), ("cache-control", "no-store")], body).into_response()
@@ -189,6 +190,7 @@ pub fn start(app: AppHandle, token: String, port: u16,
         .route("/superpowers/marked.js", get(|| async { asset(SP_MARKED, "application/javascript") }))
         .route("/superpowers/highlight.js", get(|| async { asset(SP_HLJS, "application/javascript") }))
         .route("/superpowers/highlight.css", get(|| async { asset(SP_HLCSS, "text/css") }))
+        .route("/superpowers/dompurify.js", get(|| async { asset(SP_DOMPURIFY, "application/javascript") }))
         .route("/api/superpowers/list", get(api_superpowers_list))
         .route("/api/superpowers/read", get(api_superpowers_read))
         .with_state(ctx);

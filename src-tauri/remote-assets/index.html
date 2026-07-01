@@ -317,7 +317,10 @@ function post(path,obj){ return api(path,{method:'POST',headers:{'Content-Type':
     function spLoadScript(src){ return new Promise(function(res,rej){ var s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=rej; document.head.appendChild(s); }); }
     function spEnsureLibs(){ if(spLibs) return Promise.resolve();
       var css=document.createElement('link'); css.rel='stylesheet'; css.href='/superpowers/highlight.css'; document.head.appendChild(css);
-      return spLoadScript('/superpowers/marked.js').then(function(){ return spLoadScript('/superpowers/highlight.js'); }).then(function(){ spLibs=true; }); }
+      return spLoadScript('/superpowers/marked.js')
+        .then(function(){ return spLoadScript('/superpowers/highlight.js'); })
+        .then(function(){ return spLoadScript('/superpowers/dompurify.js'); })
+        .then(function(){ spLibs=true; }); }
     async function spLoad(){
       var body=document.getElementById('sp-body'); body.innerHTML='<div class="sp-empty">Loading…</div>';
       try{ await spEnsureLibs(); }catch(e){}
@@ -350,12 +353,13 @@ function post(path,obj){ return api(path,{method:'POST',headers:{'Content-Type':
       for(var i=0;i<rows.length;i++){ rows[i].classList.toggle('sel', rows[i].dataset.rel===d.rel_path); }
       wrap.classList.add('sp-reading');
       view.innerHTML='<button class="sp-back soft" onclick="spBack()">‹ List</button><div class="sp-md markdown-body"></div>';
-      var md_el=view.querySelector('.sp-md'); md_el.innerHTML='<div class="sp-empty">Loading…</div>';
+      var md_el=view.querySelector('.sp-md'); md_el.textContent='Loading…';
       var md='';
       try{ var j=await (await api('/api/superpowers/read?projectId='+encodeURIComponent(spPid)+'&path='+encodeURIComponent(d.rel_path))).json();
-           if(j.error){ md_el.innerHTML='<div class="sp-empty">'+j.error+'</div>'; return; } md=j.content||''; }
-      catch(e){ md_el.innerHTML='<div class="sp-empty">Could not open document.</div>'; return; }
-      try{ md_el.innerHTML=window.marked?window.marked.parse(md,{gfm:true,breaks:false}):md;
+           if(j.error){ md_el.textContent=j.error; return; } md=j.content||''; }
+      catch(e){ md_el.textContent='Could not open document.'; return; }
+      try{ var html=window.marked?window.marked.parse(md,{gfm:true,breaks:false}):'';
+           md_el.innerHTML=window.DOMPurify?window.DOMPurify.sanitize(html):'';
            if(window.hljs){ var cs=md_el.querySelectorAll('pre code'); for(var k=0;k<cs.length;k++){ try{ window.hljs.highlightElement(cs[k]); }catch(e){} } }
            view.scrollTop=0; }
       catch(e){ md_el.textContent=String(e); }
