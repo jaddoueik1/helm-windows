@@ -488,3 +488,17 @@ pub fn git_init(state: State<AppState>, project_id: Uuid) -> GitOpResult {
     let Some(p) = resolve_project(&state, project_id) else { return no_project(); };
     crate::git_service::init_repo(&p.path, &p.runtime)
 }
+
+#[tauri::command]
+pub fn list_superpowers(state: State<AppState>, project_id: Uuid) -> helm_core::superpowers::SuperpowersListing {
+    let Some(project) = resolve_project(&state, project_id) else {
+        return helm_core::superpowers::SuperpowersListing { available: false, specs: vec![], plans: vec![] };
+    };
+    helm_core::superpowers::list(std::path::Path::new(&project.path))
+}
+
+#[tauri::command]
+pub fn read_superpowers_doc(state: State<AppState>, project_id: Uuid, rel_path: String) -> Result<String, String> {
+    let project = resolve_project(&state, project_id).ok_or_else(|| "unknown project".to_string())?;
+    helm_core::superpowers::read(std::path::Path::new(&project.path), &rel_path)
+}

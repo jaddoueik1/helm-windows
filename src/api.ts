@@ -42,6 +42,10 @@ export interface VisGraph { nodes: VisNode[]; edges: VisEdge[]; total_nodes: num
 
 export interface RemoteInfo { running: boolean; port: number; token: string; url: string; qr_svg: string; public: boolean; }
 
+export type DocKind = "spec" | "plan";
+export interface SuperDoc { kind: DocKind; file_name: string; rel_path: string; title: string; date?: string; size_bytes: number; }
+export interface SuperpowersListing { available: boolean; specs: SuperDoc[]; plans: SuperDoc[]; }
+
 export const api = {
   loadWorkspace: () => invoke<Space[]>("load_workspace"),
   addSpace: (name: string, symbol?: string) => invoke<Space>("add_space", { name, symbol }),
@@ -62,6 +66,9 @@ export const api = {
   readConversation: (projectId: string, sessionId: string) =>
     invoke<TranscriptEvent[]>("read_conversation", { projectId, sessionId }),
   listHistory: (projectId: string) => invoke<TranscriptSession[]>("list_history", { projectId }),
+  listSuperpowers: (projectId: string) => invoke<SuperpowersListing>("list_superpowers", { projectId }),
+  readSuperpowersDoc: (projectId: string, relPath: string) =>
+    invoke<string>("read_superpowers_doc", { projectId, relPath }),
   gitStatus: (projectId: string) => invoke<GitStatus>("git_status", { projectId }),
   gitDiff: (projectId: string, file?: string, staged?: boolean) =>
     invoke<string>("git_diff", { projectId, file, staged }),
