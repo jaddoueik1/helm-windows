@@ -20,6 +20,8 @@ pub struct Project {
     #[serde(default)]
     pub runtime: ClaudeRuntime,
     pub added_at: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +32,8 @@ pub struct Space {
     pub symbol: String,
     #[serde(default)]
     pub projects: Vec<Project>,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 fn default_symbol() -> String { "folder".to_string() }
@@ -57,6 +61,17 @@ mod tests {
     }
 
     #[test]
+    fn project_and_space_default_description_to_none_when_missing() {
+        let pjson = r#"{"id":"00000000-0000-0000-0000-000000000001","name":"p","path":"C:\\p","added_at":"2026-06-19T00:00:00Z"}"#;
+        let p: Project = serde_json::from_str(pjson).unwrap();
+        assert_eq!(p.description, None);
+
+        let sjson = r#"{"id":"00000000-0000-0000-0000-000000000002","name":"s","projects":[]}"#;
+        let s: Space = serde_json::from_str(sjson).unwrap();
+        assert_eq!(s.description, None);
+    }
+
+    #[test]
     fn wsl_runtime_round_trips() {
         let r = ClaudeRuntime::Wsl { distro: "Ubuntu".into() };
         let s = serde_json::to_string(&r).unwrap();
@@ -73,6 +88,7 @@ mod tests {
                 name: "Personal".into(),
                 symbol: "folder".into(),
                 projects: vec![],
+                description: None,
             }],
         };
         let s = serde_json::to_string(&doc).unwrap();

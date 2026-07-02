@@ -36,7 +36,7 @@ pub fn load_workspace(state: State<AppState>) -> Vec<Space> {
 
 #[tauri::command]
 pub fn add_space(state: State<AppState>, name: String, symbol: Option<String>) -> Space {
-    let space = Space { id: Uuid::new_v4(), name, symbol: symbol.unwrap_or_else(|| "folder".into()), projects: vec![] };
+    let space = Space { id: Uuid::new_v4(), name, symbol: symbol.unwrap_or_else(|| "folder".into()), projects: vec![], description: None };
     state.store.lock().add_space(space.clone());
     space
 }
@@ -65,7 +65,7 @@ pub fn add_project(state: State<AppState>, space_id: Uuid, path: String, name: O
     let display = name.unwrap_or_else(|| {
         path.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or(&path).to_string()
     });
-    let project = Project { id: Uuid::new_v4(), name: display, path, runtime, added_at: now_iso() };
+    let project = Project { id: Uuid::new_v4(), name: display, path, runtime, added_at: now_iso(), description: None };
     if state.store.lock().add_project(space_id, project.clone()) { Some(project) } else { None }
 }
 
@@ -185,7 +185,7 @@ pub(crate) fn assistant_project(state: &AppState) -> Project {
     } else {
         ClaudeRuntime::Native
     };
-    Project { id: ASSISTANT_ID, name: "Oscar".into(), path: home, runtime, added_at: "0".into() }
+    Project { id: ASSISTANT_ID, name: "Oscar".into(), path: home, runtime, added_at: "0".into(), description: None }
 }
 
 /// Like `assistant_project` but from the remote server's `SharedRefs` (no full
@@ -200,7 +200,7 @@ pub(crate) fn assistant_project_shared(refs: &SharedRefs) -> Project {
     } else {
         ClaudeRuntime::Native
     };
-    Project { id: ASSISTANT_ID, name: "Oscar".into(), path: home, runtime, added_at: "0".into() }
+    Project { id: ASSISTANT_ID, name: "Oscar".into(), path: home, runtime, added_at: "0".into(), description: None }
 }
 
 /// Resolve a project id to a Project, including the virtual Assistant (which is

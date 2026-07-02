@@ -72,6 +72,6 @@ pub fn add_project_remote(store: &Arc<Mutex<WorkspaceStore>>, runtimes: &Arc<Mut
         else { ClaudeRuntime::Native }
     };
     let name = path.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_string();
-    let project = Project { id: Uuid::new_v4(), name, path: path.to_string(), runtime, added_at: "0".into() };
+    let project = Project { id: Uuid::new_v4(), name, path: path.to_string(), runtime, added_at: "0".into(), description: None };
     store.lock().add_project(space_id, project)
 }

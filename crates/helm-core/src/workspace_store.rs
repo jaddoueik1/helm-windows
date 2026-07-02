@@ -85,11 +85,11 @@ mod tests {
     use uuid::Uuid;
 
     fn space(name: &str) -> Space {
-        Space { id: Uuid::new_v4(), name: name.into(), symbol: "folder".into(), projects: vec![] }
+        Space { id: Uuid::new_v4(), name: name.into(), symbol: "folder".into(), projects: vec![], description: None }
     }
     fn project(path: &str) -> Project {
         Project { id: Uuid::new_v4(), name: "p".into(), path: path.into(),
-                  runtime: ClaudeRuntime::Native, added_at: "2026-06-19T00:00:00Z".into() }
+                  runtime: ClaudeRuntime::Native, added_at: "2026-06-19T00:00:00Z".into(), description: None }
     }
 
     #[test]

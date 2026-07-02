@@ -239,7 +239,7 @@ async fn api_space_new(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Byt
     let name = v.get("name").and_then(Value::as_str).unwrap_or("");
     if name.is_empty() { return ok_json(false); }
     use helm_core::model::Space;
-    ctx.store.lock().add_space(Space { id: Uuid::new_v4(), name: name.into(), symbol: "folder".into(), projects: vec![] });
+    ctx.store.lock().add_space(Space { id: Uuid::new_v4(), name: name.into(), symbol: "folder".into(), projects: vec![], description: None });
     ok_json(true)
 }
 async fn api_space_rename(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
