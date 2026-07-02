@@ -61,6 +61,19 @@ impl WorkspaceStore {
         let _ = self.save();
     }
 
+    pub fn update_project(&mut self, id: Uuid, name: String, description: Option<String>) {
+        for s in &mut self.spaces {
+            if let Some(p) = s.projects.iter_mut().find(|p| p.id == id) {
+                p.name = name.trim().to_string();
+                p.description = description
+                    .map(|d| d.trim().to_string())
+                    .filter(|d| !d.is_empty());
+                let _ = self.save();
+                return;
+            }
+        }
+    }
+
     pub fn project(&self, id: Uuid) -> Option<&Project> {
         self.spaces.iter().flat_map(|s| &s.projects).find(|p| p.id == id)
     }
@@ -158,6 +171,48 @@ mod tests {
         let mut store = WorkspaceStore::load(dir.path().join("w.json"));
         store.update_space(Uuid::new_v4(), "X".into(), None);
         assert!(store.spaces.is_empty());
+    }
+
+    #[test]
+    fn update_project_sets_name_and_description() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::load(dir.path().join("w.json"));
+        let s = space("S"); let sid = s.id;
+        store.add_space(s);
+        let p = project(r"C:\a"); let pid = p.id;
+        store.add_project(sid, p);
+        store.update_project(pid, "Renamed".into(), Some("Notes.".into()));
+        assert_eq!(store.spaces[0].projects[0].name, "Renamed");
+        assert_eq!(store.spaces[0].projects[0].description, Some("Notes.".into()));
+    }
+
+    #[test]
+    fn update_project_trims_and_nils_empty_description() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::load(dir.path().join("w.json"));
+        let s = space("S"); let sid = s.id;
+        store.add_space(s);
+        let p = project(r"C:\a"); let pid = p.id;
+        store.add_project(sid, p);
+        store.update_project(pid, "  Renamed  ".into(), Some("  \n  ".into()));
+        assert_eq!(store.spaces[0].projects[0].name, "Renamed");
+        assert_eq!(store.spaces[0].projects[0].description, None);
+    }
+
+    #[test]
+    fn update_project_persists_across_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("w.json");
+        let mut store = WorkspaceStore::load(path.clone());
+        let s = space("S"); let sid = s.id;
+        store.add_space(s);
+        let p = project(r"C:\a"); let pid = p.id;
+        store.add_project(sid, p);
+        store.update_project(pid, "Renamed".into(), Some("Notes.".into()));
+
+        let reloaded = WorkspaceStore::load(path);
+        assert_eq!(reloaded.spaces[0].projects[0].name, "Renamed");
+        assert_eq!(reloaded.spaces[0].projects[0].description, Some("Notes.".into()));
     }
 
     #[test]
