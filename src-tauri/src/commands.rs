@@ -46,6 +46,11 @@ pub fn remove_space(state: State<AppState>, space_id: Uuid) {
     state.store.lock().remove_space(space_id);
 }
 
+#[tauri::command]
+pub fn update_space(state: State<AppState>, space_id: Uuid, name: String, description: Option<String>) {
+    state.store.lock().update_space(space_id, name, description);
+}
+
 /// Pick a runtime for a freshly-added path: a `/...` or `\\wsl` path ⇒ the first
 /// available WSL distro; a drive path ⇒ Native.
 fn runtime_for_path(state: &AppState, path: &str) -> ClaudeRuntime {
@@ -73,6 +78,11 @@ pub fn add_project(state: State<AppState>, space_id: Uuid, path: String, name: O
 pub fn remove_project(state: State<AppState>, project_id: Uuid) {
     state.store.lock().remove_project(project_id);
     state.watchers.lock().remove(&project_id.to_string());
+}
+
+#[tauri::command]
+pub fn update_project(state: State<AppState>, project_id: Uuid, name: String, description: Option<String>) {
+    state.store.lock().update_project(project_id, name, description);
 }
 
 #[tauri::command]
