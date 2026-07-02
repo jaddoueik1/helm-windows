@@ -247,8 +247,8 @@ async fn api_space_rename(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: 
     let v = body_obj(&body);
     let (Some(id), Some(name)) = (v.get("id").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s).ok()), v.get("name").and_then(Value::as_str)) else { return ok_json(false); };
     let mut store = ctx.store.lock();
-    if let Some(s) = store.spaces.iter_mut().find(|s| s.id == id) { s.name = name.to_string(); }
-    let _ = store.save();
+    let description = store.spaces.iter().find(|s| s.id == id).and_then(|s| s.description.clone());
+    store.update_space(id, name.to_string(), description);
     ok_json(true)
 }
 async fn api_space_delete(AxState(ctx): AxState<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
