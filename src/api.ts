@@ -2,8 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 
 export type ClaudeRuntime = { kind: "native" } | { kind: "wsl"; distro: string };
-export interface Project { id: string; name: string; path: string; runtime: ClaudeRuntime; added_at: string; }
-export interface Space { id: string; name: string; symbol: string; projects: Project[]; }
+export interface Project { id: string; name: string; path: string; runtime: ClaudeRuntime; added_at: string; description?: string; }
+export interface Space { id: string; name: string; symbol: string; projects: Project[]; description?: string; }
 export type PermissionMode = "default" | "acceptEdits" | "auto" | "plan" | "bypassPermissions";
 
 export type ContentBlock =
@@ -50,9 +50,13 @@ export const api = {
   loadWorkspace: () => invoke<Space[]>("load_workspace"),
   addSpace: (name: string, symbol?: string) => invoke<Space>("add_space", { name, symbol }),
   removeSpace: (spaceId: string) => invoke("remove_space", { spaceId }),
+  updateSpace: (spaceId: string, name: string, description?: string) =>
+    invoke<void>("update_space", { spaceId, name, description }),
   addProject: (spaceId: string, path: string, name?: string) =>
     invoke<Project | null>("add_project", { spaceId, path, name }),
   removeProject: (projectId: string) => invoke("remove_project", { projectId }),
+  updateProject: (projectId: string, name: string, description?: string) =>
+    invoke<void>("update_project", { projectId, name, description }),
   detectRuntimes: () => invoke<DetectedRuntimes>("detect_runtimes"),
   startSession: (projectId: string, opts: { prompt?: string; model?: string; permissionMode?: PermissionMode; cols: number; rows: number; }) =>
     invoke<{ session_id: string }>("start_session", {
