@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useHelm } from "../store";
+import { api } from "../api";
 import { TerminalPane } from "./TerminalPane";
 import { ConversationView } from "./ConversationView";
 import { SourceControlPanel } from "./SourceControlPanel";
@@ -7,6 +8,7 @@ import { HistoryView } from "./HistoryView";
 import { NewSessionSheet } from "./NewSessionSheet";
 import { UsageView } from "./UsageView";
 import { SuperpowersView } from "./SuperpowersView";
+import { EditEntityModal } from "./EditEntityModal";
 
 type Tab = "terminal" | "conversation" | "diffs" | "history" | "usage" | "superpowers" | "editor";
 
@@ -15,9 +17,10 @@ function editorOrigin(): string {
 }
 
 export function ProjectDetail({ projectId }: { projectId: string }) {
-  const { project, sessionByProject } = useHelm();
+  const { project, sessionByProject, refresh } = useHelm();
   const [tab, setTab] = useState<Tab>("terminal");
   const [showNew, setShowNew] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
   const [editorOpened, setEditorOpened] = useState(false);
   useEffect(() => { if (tab === "editor") setEditorOpened(true); }, [tab]);
   useEffect(() => { setEditorOpened(false); }, [projectId]);
@@ -28,19 +31,25 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const tabs: Tab[] = ["terminal", "conversation", "diffs", "history", "usage", "superpowers", "editor"];
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center gap-2 px-4 py-2 border-b border-white/10">
-        <span className="font-medium">{p.name}</span>
-        <div className="flex gap-1 ml-4">
-          {tabs.map((t) => (
-            <button key={t} onClick={() => setTab(t)}
-              className={`px-3 py-1 rounded text-sm capitalize ${tab === t ? "bg-white/10" : "opacity-60 hover:opacity-100"}`}>
-              {t === "diffs" ? "Source Control" : t}
-            </button>
-          ))}
+      <div className="border-b border-white/10">
+        <div className="flex items-center gap-2 px-4 py-2">
+          <span className="font-medium">{p.name}</span>
+          <button onClick={() => setShowEdit(true)} className="text-xs opacity-50 hover:opacity-100" title="Edit">✎</button>
+          <div className="flex gap-1 ml-4">
+            {tabs.map((t) => (
+              <button key={t} onClick={() => setTab(t)}
+                className={`px-3 py-1 rounded text-sm capitalize ${tab === t ? "bg-white/10" : "opacity-60 hover:opacity-100"}`}>
+                {t === "diffs" ? "Source Control" : t}
+              </button>
+            ))}
+          </div>
+          <button onClick={() => setShowNew(true)} className="ml-auto px-3 py-1 rounded bg-accent text-white text-sm">
+            New Session
+          </button>
         </div>
-        <button onClick={() => setShowNew(true)} className="ml-auto px-3 py-1 rounded bg-accent text-white text-sm">
-          New Session
-        </button>
+        {p.description && (
+          <div className="px-4 pb-2 text-sm text-white/50 whitespace-pre-wrap">{p.description}</div>
+        )}
       </div>
       <div className="flex-1 min-h-0">
         {tab === "terminal" && (sessionId
@@ -62,6 +71,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         )}
       </div>
       {showNew && <NewSessionSheet projectId={projectId} onStarted={() => setTab("terminal")} onClose={() => setShowNew(false)} />}
+      {showEdit && (
+        <EditEntityModal
+          title="Edit Project"
+          initialName={p.name}
+          initialDescription={p.description}
+          onSave={async (name, description) => { await api.updateProject(projectId, name, description); await refresh(); }}
+          onClose={() => setShowEdit(false)}
+        />
+      )}
     </div>
   );
 }
