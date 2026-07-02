@@ -38,6 +38,15 @@ impl WorkspaceStore {
         let _ = self.save();
     }
 
+    pub fn update_space(&mut self, id: Uuid, name: String, description: Option<String>) {
+        let Some(s) = self.spaces.iter_mut().find(|s| s.id == id) else { return; };
+        s.name = name.trim().to_string();
+        s.description = description
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty());
+        let _ = self.save();
+    }
+
     /// Returns false if the space is missing or the path already exists in it.
     pub fn add_project(&mut self, space_id: Uuid, project: Project) -> bool {
         let Some(s) = self.spaces.iter_mut().find(|s| s.id == space_id) else { return false; };
@@ -119,6 +128,36 @@ mod tests {
         assert!(store.add_project(sid, project(r"C:\a")));
         assert!(!store.add_project(sid, project(r"C:\a")));
         assert_eq!(store.spaces[0].projects.len(), 1);
+    }
+
+    #[test]
+    fn update_space_sets_name_and_description() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::load(dir.path().join("w.json"));
+        let s = space("S"); let sid = s.id;
+        store.add_space(s);
+        store.update_space(sid, "Renamed".into(), Some("A note.".into()));
+        assert_eq!(store.spaces[0].name, "Renamed");
+        assert_eq!(store.spaces[0].description, Some("A note.".into()));
+    }
+
+    #[test]
+    fn update_space_trims_and_nils_empty_description() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::load(dir.path().join("w.json"));
+        let s = space("S"); let sid = s.id;
+        store.add_space(s);
+        store.update_space(sid, "  Renamed  ".into(), Some("   ".into()));
+        assert_eq!(store.spaces[0].name, "Renamed");
+        assert_eq!(store.spaces[0].description, None);
+    }
+
+    #[test]
+    fn update_space_is_noop_for_unknown_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::load(dir.path().join("w.json"));
+        store.update_space(Uuid::new_v4(), "X".into(), None);
+        assert!(store.spaces.is_empty());
     }
 
     #[test]
